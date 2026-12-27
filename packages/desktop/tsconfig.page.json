@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "./src/page",
+    "outDir": "./node_modules/.cache/types/page",
+    "tsBuildInfoFile": "./node_modules/.cache/types/page.tsbuildinfo",
+    "emitDeclarationOnly": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/page"],
+  "references": [
+    {
+      "path": "../core"
+    }
+  ]
+}

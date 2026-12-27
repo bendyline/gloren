@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/site-data" },
+    { "path": "packages/react" },
+    { "path": "packages/desktop/tsconfig.main.json" },
+    { "path": "packages/desktop/tsconfig.page.json" },
+    { "path": "packages/desktop/tsconfig.preload.json" },
+    { "path": "packages/desktop/tsconfig.renderer.json" },
+    { "path": "tsconfig.tests.json" }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "name": "gloren-desktop",
+  "productName": "Gloren",
+  "version": "0.1.0",
+  "description": "Gloren desktop application.",
+  "license": "MIT",
+  "author": "Bendyline",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "bundle": "tsup && vite build",
+    "dev": "node scripts/dev.mjs",
+    "start": "electron .",
+    "probe": "node scripts/probe.mjs",
+    "rules": "node --conditions=@bendyline/source scripts/rules.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@bendyline/gezel-app-sdk": "1.2.14",
+    "@bendyline/gezel-inference": "1.1.13",
+    "@bendyline/gezel-knowledge": "1.2.15",
+    "@bendyline/gezel-retrieval": "1.0.3"
+  },
+  "devDependencies": {
+    "@bendyline/gezel-app-kit": "1.0.1",
+    "@bendyline/gloren": "workspace:*",
+    "@bendyline/gloren-react": "workspace:*",
+    "@bendyline/gloren-site-data": "workspace:*",
+    "@playwright/test": "1.58.2",
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "electron": "45.8.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tsup": "8.5.1",
+    "vite": "6.4.6",
+    "zod": "4.6.7"
+  }
+}

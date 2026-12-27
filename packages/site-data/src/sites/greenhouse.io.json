@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "site": "greenhouse.io",
+  "hosts": ["job-boards.greenhouse.io", "job-boards.eu.greenhouse.io"],
+  "entries": {
+    "examples": [{ "url": "https://job-boards.greenhouse.io/anthropic", "least": 40 }],
+    "finds": [
+      {
+        "kind": "job",
+        "pages": ["/*"],
+        "list": "complete",
+        "more": "nav[aria-label='Pagination'] button[aria-disabled='false']",
+        "item": "tr:has(> td > a[href*='/jobs/'])",
+        "id": { "at": "a[href*='/jobs/']", "attribute": "href", "path": "/*/jobs/:id" },
+        "fields": {
+          "url": { "at": "a[href*='/jobs/']", "attribute": "href" },
+          "title": { "at": "a > p:first-of-type", "without": "[class*='tag']" },
+          "place": "a > p:nth-of-type(2)",
+          "team": { "around": "[class*='department']", "at": "h3" },
+          "company": {
+            "from": "page",
+            "at": "meta[property='og:title']",
+            "attribute": "content"
+          }
+        }
+      }
+    ]
+  }
+}

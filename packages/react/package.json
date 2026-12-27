@@ -1,0 +1,31 @@
+{
+  "name": "@bendyline/gloren-react",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The browser interface of Gloren: tabs, address bar, built-in pages and the AI panel.",
+  "license": "MIT",
+  "author": "Bendyline",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@bendyline/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./styles.css": "./src/styles.css",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@bendyline/gezel-app-kit": "1.0.1",
+    "@bendyline/gloren": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

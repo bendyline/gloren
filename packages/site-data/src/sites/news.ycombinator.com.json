@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "site": "news.ycombinator.com",
+  "account": { "name": "a#me" },
+  "entries": {
+    "examples": [
+      { "url": "https://news.ycombinator.com/", "least": 25 },
+      { "url": "https://news.ycombinator.com/newest", "least": 25 },
+      { "url": "https://news.ycombinator.com/item?id=8863", "least": 50, "answers": 50 },
+      { "url": "https://news.ycombinator.com/newcomments", "least": 25, "answers": 25 }
+    ],
+    "finds": [
+      {
+        "kind": "link",
+        "pages": [
+          "/",
+          "/news",
+          "/newest",
+          "/front",
+          "/ask",
+          "/show",
+          "/shownew",
+          "/best",
+          "/active",
+          "/from"
+        ],
+        "list": "part",
+        "item": "tr.athing",
+        "id": { "attribute": "id" },
+        "fields": {
+          "url": { "at": ".titleline > a", "attribute": "href" },
+          "title": ".titleline > a",
+          "author": { "from": "next", "at": "a[href^='user?id=']" },
+          "at": { "from": "next", "at": ".age", "attribute": "title", "zone": "Z" },
+          "discussion": { "from": "next", "at": ".age > a", "attribute": "href" },
+          "points": { "from": "next", "at": ".score" },
+          "comments": { "from": "next", "at": ".subline > a[href^='item?id=']" }
+        }
+      },
+      {
+        "kind": "post",
+        "pages": ["/item", "/threads", "/newcomments", "/bestcomments"],
+        "list": "part",
+        "item": "tr.athing:has(.comment)",
+        "id": { "attribute": "id" },
+        "fields": {
+          "url": { "at": ".age > a", "attribute": "href" },
+          "author": ".comhead a[href^='user?id=']",
+          "text": ".commtext",
+          "at": { "at": ".age", "attribute": "title", "zone": "Z" }
+        },
+        "answers": {
+          "id": {
+            "at": ".navs > a:first-of-type[href^='item?id=']",
+            "attribute": "href",
+            "parameter": "id"
+          },
+          "depth": { "at": "td.ind", "attribute": "indent" },
+          "page": {
+            "id": { "at": ".fatitem tr.athing", "attribute": "id" },
+            "author": ".fatitem a[href^='user?id=']"
+          }
+        }
+      }
+    ]
+  }
+}

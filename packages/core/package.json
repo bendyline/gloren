@@ -1,0 +1,21 @@
+{
+  "name": "@bendyline/gloren",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gloren schemas, types, address rules and the desktop host contract. Runs in Node and browsers.",
+  "license": "MIT",
+  "author": "Bendyline",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@bendyline/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

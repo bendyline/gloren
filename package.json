@@ -1,0 +1,32 @@
+{
+  "name": "gloren-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A web browser with local AI, on Gezel.",
+  "license": "MIT",
+  "author": "Bendyline",
+  "type": "module",
+  "packageManager": "pnpm@11.15.1",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "all": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:desktop",
+    "typecheck": "tsc -b",
+    "lint": "biome check . && node scripts/check-boundaries.mjs",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "build": "pnpm --filter gloren-desktop run bundle",
+    "test:desktop": "pnpm --filter gloren-desktop run test:e2e",
+    "app": "pnpm dev",
+    "dev": "pnpm --filter gloren-desktop run dev",
+    "probe": "pnpm --filter gloren-desktop run probe",
+    "rules": "pnpm --filter gloren-desktop run rules"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/node": "24.13.3",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

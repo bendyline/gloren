@@ -1,0 +1,159 @@
+{
+  "format": 1,
+  "site": "x.com",
+  "hosts": ["x.com", "mobile.x.com"],
+  "account": {
+    "name": [
+      {
+        "at": "[data-testid='SideNav_AccountSwitcher_Button'] [data-testid^='UserAvatar-Container-']",
+        "attribute": "data-testid",
+        "starts": "UserAvatar-Container-"
+      },
+      { "at": "a[data-testid='AppTabBar_Profile_Link']", "attribute": "href", "path": "/:name" },
+      {
+        "at": "nav a:has(svg[data-icon='icon-person'], svg[data-icon='icon-person-fill'])",
+        "attribute": "href",
+        "path": "/:name"
+      }
+    ]
+  },
+  "entries": {
+    "examples": [
+      { "url": "https://x.com/electronjs", "least": 3 },
+      { "url": "https://x.com/SpaceX/status/2118719281038770389", "least": 3, "answers": 2 }
+    ],
+    "finds": [
+      {
+        "kind": "post",
+        "list": {
+          "/home": "part",
+          "/explore": "part",
+          "/search": "part",
+          "/notifications": "part",
+          "/*": "latest",
+          "/*/with_replies": "latest",
+          "/**": "part"
+        },
+        "more": "a[id$='-time']",
+        "item": "article:not(article *)",
+        "id": [
+          { "at": "a:has(> time)", "attribute": "href", "path": "/*/status/:id" },
+          { "at": "a[id$='-time']", "attribute": "href", "path": "/*/status/:id" },
+          {
+            "at": "a[data-status='active']:not(article [data-href] *)",
+            "attribute": "href",
+            "path": "/*/status/:id"
+          }
+        ],
+        "fields": {
+          "url": [
+            { "at": "a:has(> time)", "attribute": "href" },
+            { "at": "a[id$='-time']", "attribute": "href" },
+            {
+              "at": "a[data-status='active'][href*='/status/']:not(article [data-href] *)",
+              "attribute": "href"
+            }
+          ],
+          "author": [
+            {
+              "at": "a:has(> time)",
+              "attribute": "href",
+              "path": "/:author/status/*"
+            },
+            {
+              "at": "a[id$='-time']",
+              "attribute": "href",
+              "path": "/:author/status/*"
+            },
+            {
+              "at": "a[data-status='active']:not(article [data-href] *)",
+              "attribute": "href",
+              "path": "/:author/status/*"
+            }
+          ],
+          "name": [
+            "[data-testid='User-Name'] a",
+            "[id$='-author'] a",
+            "[data-anchor-to-hovered-child] a:has([dir='auto']):not(article [data-href] *)"
+          ],
+          "text": [
+            "[data-testid='tweetText']:not(article [role='link'] *)",
+            "[id$='-text']:not(article [data-href] *)",
+            "div[dir='auto'][lang]:not(article [data-href] *)"
+          ],
+          "at": [
+            { "at": "a > time", "attribute": "datetime" },
+            {
+              "at": "a[id$='-time']",
+              "attribute": "href",
+              "path": "/*/status/:id",
+              "snowflake": 1288834974657
+            },
+            {
+              "at": "a[data-status='active']:not(article [data-href] *)",
+              "attribute": "href",
+              "path": "/*/status/:id",
+              "snowflake": 1288834974657
+            }
+          ],
+          "replies": [
+            { "at": "[data-testid='reply']", "attribute": "aria-label" },
+            {
+              "at": "[data-engagement-action='reply'] button",
+              "attribute": "aria-label"
+            }
+          ],
+          "reposts": [
+            {
+              "at": "[data-testid='retweet'], [data-testid='unretweet']",
+              "attribute": "aria-label"
+            },
+            {
+              "at": "[data-engagement-action='retweet'] button",
+              "attribute": "aria-label"
+            }
+          ],
+          "likes": [
+            {
+              "at": "[data-testid='like'], [data-testid='unlike']",
+              "attribute": "aria-label"
+            },
+            {
+              "at": "[data-engagement-action='like'] button",
+              "attribute": "aria-label"
+            }
+          ],
+          "views": [
+            { "at": "a[href$='/analytics']", "attribute": "aria-label" },
+            { "at": "[aria-label*=' views. ']", "attribute": "aria-label" }
+          ]
+        },
+        "answers": {
+          "to": [
+            { "at": "[id$='-reply'] a", "attribute": "href", "path": "/:name" },
+            {
+              "at": "a[role='link']:not([data-testid='User-Name'] *, [data-testid='tweetText'] *, article [role='link'] *)",
+              "starts": "@"
+            }
+          ],
+          "joined": "span:has(+ [data-post-avatar]), article > div > div > div:first-child > div:first-child > div:first-child > div:first-child:empty",
+          "page": {
+            "id": [
+              {
+                "at": "article[tabindex='-1'] a:has(> time)",
+                "attribute": "href",
+                "path": "/*/status/:id"
+              },
+              {
+                "at": "[tabindex='-1'] > article a[data-status='active']:not(article [data-href] *)",
+                "attribute": "href",
+                "path": "/*/status/:id"
+              }
+            ],
+            "end": "main h2:not(article *)"
+          }
+        }
+      }
+    ]
+  }
+}

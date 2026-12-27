@@ -1,0 +1,21 @@
+{
+  "name": "@bendyline/gloren-site-data",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What Gloren knows about single sites, such as where the posts, jobs and links are on their pages. Data, without code.",
+  "license": "MIT",
+  "author": "Bendyline",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@bendyline/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "@bendyline/gloren": "workspace:*"
+  }
+}

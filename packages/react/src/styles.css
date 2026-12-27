@@ -1,0 +1,1678 @@
+/* Gloren is Dutch for the first light of the day. The page is a stage, raised above a quiet frame that
+   is the dusk around it. The only strong color is the light that comes up behind the stage as a page
+   loads. */
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  font-weight: 100 900;
+  src: url("./fonts/hanken-grotesk.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* The same as #frame in window.ts. */
+  --gl-frame: light-dark(#ece6ea, #17131c);
+  /* On the frame, things are a shade of it and not a color of their own. */
+  --gl-well: light-dark(#ffffff80, #f4edf20d);
+  --gl-selected: light-dark(#ffffffb3, #f4edf21a);
+  --gl-bar: light-dark(#fbf8fa, #2a2331);
+  --gl-page: light-dark(#fdfbfc, #211b28);
+  --gl-raised: light-dark(#ffffff, #332b3b);
+  --gl-hover: light-dark(#2c243012, #f4edf214);
+  --gl-line: light-dark(#dcd3da, #40374a);
+  --gl-text: light-dark(#2c2430, #f4edf2);
+  --gl-quiet: light-dark(#6c6172, #b3a7b8);
+  --gl-accent: light-dark(#b8432a, #ffa07a);
+  --gl-on-accent: light-dark(#ffffff, #2c1610);
+  --gl-danger: light-dark(#a3231f, #ff9a92);
+  --gl-light: linear-gradient(90deg, #8d4fa8, #d9486e 40%, #f27a4d 75%, #ffc46b);
+  --gl-focus: light-dark(#8d4fa8, #d7a4ee);
+
+  /* The title bar, the horizon and the radius are in window.ts, too. */
+  --gl-titlebar-height: 44px;
+  --gl-horizon-height: 3px;
+  /* The window sets how wide the panes are. */
+  --gl-pane-width: 232px;
+  --gl-toolbox-width: 340px;
+  --gl-titlebar-start: 8px;
+  --gl-titlebar-end: 8px;
+  /* The corners of the stage, and of the tabs and the address beside it. */
+  --gl-radius: 6px;
+  --gl-stage-shadow: 0 0 0 1px light-dark(#2c243017, #f4edf217), 0 1px 3px
+    light-dark(#2c24301f, #00000066), 0 4px 16px light-dark(#2c24301f, #00000080);
+  --gl-font: "Hanken Grotesk", system-ui, sans-serif;
+
+  --gk-font: var(--gl-font);
+  --gk-text: var(--gl-text);
+  --gk-text-muted: var(--gl-quiet);
+  --gk-border: var(--gl-line);
+  --gk-surface: var(--gl-raised);
+  --gk-surface-hover: var(--gl-hover);
+  --gk-input-bg: var(--gl-raised);
+  --gk-accent: var(--gl-accent);
+  --gk-accent-text: var(--gl-on-accent);
+  --gk-danger: var(--gl-danger);
+  --gk-focus: var(--gl-focus);
+  --gk-radius: var(--gl-radius);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* The page shows through where nothing is drawn, so only the parts below have a background. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+}
+
+body {
+  overflow: hidden;
+  color: var(--gl-text);
+  font: 14px / 1.45 var(--gl-font);
+  user-select: none;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gl-focus);
+  outline-offset: 1px;
+}
+
+.gl-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.gl-window[data-kind="private"] {
+  color-scheme: dark;
+  color: var(--gl-text);
+}
+
+/* The title bar, the tabs and the toolbox are one frame around the stage. */
+
+.gl-titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--gl-titlebar-height);
+  padding: 0 var(--gl-titlebar-end) 0 var(--gl-titlebar-start);
+  background: var(--gl-frame);
+  -webkit-app-region: drag;
+}
+
+/* Room for the buttons that the system draws, and always some to drag the window by. */
+[data-platform="windows"],
+[data-platform="linux"] {
+  --gl-titlebar-end: 178px;
+}
+
+[data-platform="mac"] {
+  --gl-titlebar-end: 40px;
+}
+
+/* A Mac has its window buttons at the start, except in full screen. */
+[data-platform="mac"]:not([data-full-screen]) {
+  --gl-titlebar-start: 84px;
+}
+
+.gl-titlebar button,
+.gl-address {
+  -webkit-app-region: no-drag;
+}
+
+.gl-titlebar .gl-icon-button:not(:hover, [aria-pressed="true"]) {
+  color: var(--gl-quiet);
+}
+
+.gl-below {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* It has no background, because the page would not show through one while a list hangs over it. The
+   window itself has the color of the frame. */
+.gl-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  /* The gaps at both sides are the edges of the panes. */
+  padding-bottom: 8px;
+}
+
+.gl-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--gl-radius);
+  box-shadow: var(--gl-stage-shadow);
+}
+
+.gl-page {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  border-radius: inherit;
+  background: var(--gl-page);
+}
+
+/* Tabs */
+
+.gl-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: var(--gl-pane-width);
+  padding: 2px 0 8px 8px;
+  background: var(--gl-frame);
+}
+
+/* The gap between the tabs and the stage. A grip shows when it can be dragged. */
+.gl-edge {
+  position: relative;
+  flex: none;
+  width: 8px;
+  height: auto;
+  margin: 0;
+  border: 0;
+  outline: 0;
+  touch-action: none;
+}
+
+hr.gl-edge {
+  cursor: col-resize;
+}
+
+hr.gl-edge::after {
+  position: absolute;
+  inset: 0 2px 8px;
+  border-radius: 2px;
+  background: var(--gl-quiet);
+  content: "";
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+hr.gl-edge:hover::after {
+  opacity: 0.35;
+  transition-delay: 0.1s;
+}
+
+[data-resizing],
+[data-resizing] * {
+  cursor: col-resize;
+}
+
+[data-resizing] hr.gl-edge::after {
+  opacity: 0.7;
+}
+
+hr.gl-edge:focus-visible::after {
+  background: var(--gl-focus);
+  opacity: 1;
+}
+
+.gl-private {
+  padding: 4px 10px 6px;
+  color: var(--gl-accent);
+  font-weight: 600;
+}
+
+/* As high as its tabs, so that the button for a new one follows them, until the pane is full. */
+.gl-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* They stay in sight, however many tabs there are below them. */
+.gl-tabs[data-pinned] {
+  flex: none;
+  max-height: 50%;
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--gl-line);
+}
+
+.gl-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 34px;
+  padding-right: 7px;
+  border-radius: var(--gl-radius);
+}
+
+.gl-tab:hover {
+  background: var(--gl-hover);
+}
+
+.gl-tab[data-active] {
+  background: var(--gl-selected);
+}
+
+/* Where a dragged tab would land. Not a border or a shadow, which would bend around the corners. */
+.gl-tab[data-landing]::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--gl-accent);
+  content: "";
+  pointer-events: none;
+}
+
+.gl-tab[data-landing="below"]::before {
+  inset: auto 0 0;
+}
+
+.gl-new-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--gl-radius);
+  background: none;
+  color: var(--gl-quiet);
+  font-size: 13px;
+}
+
+.gl-new-tab:hover {
+  background: var(--gl-hover);
+  color: var(--gl-text);
+}
+
+.gl-new-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.gl-tab-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: var(--gl-radius);
+  background: none;
+  text-align: left;
+}
+
+.gl-tab-main:focus-visible {
+  outline-offset: -3px;
+}
+
+.gl-tab-title {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+  white-space: nowrap;
+}
+
+.gl-tab:not([data-active]) .gl-tab-title {
+  color: var(--gl-quiet);
+}
+
+.gl-tab-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--gl-quiet);
+}
+
+/* The button to close a tab shows where it is wanted. */
+.gl-tab:not([data-active], :hover, :focus-within) .gl-tab-button:last-child {
+  opacity: 0;
+}
+
+.gl-tab-button:hover {
+  background: var(--gl-hover);
+  color: var(--gl-text);
+}
+
+.gl-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.gl-site-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.gl-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  border: 2px solid var(--gl-line);
+  border-top-color: var(--gl-accent);
+  border-radius: 50%;
+  animation: gl-spin 0.9s linear infinite;
+}
+
+@keyframes gl-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* Toolbar */
+
+.gl-toolbar {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Above the tabs, so that the address starts where the stage does. */
+.gl-steps {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  /* The 8 pixels beside the stage, less the gap before the address. */
+  width: calc(var(--gl-pane-width) + 6px - var(--gl-titlebar-start));
+}
+
+.gl-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  justify-content: flex-end;
+  margin-left: 6px;
+}
+
+/* Above the toolbox, so that the address ends where the stage does, and not over the toolbox. The gap
+   and the margin before them are the 8 pixels beside the stage. */
+[data-toolbox] .gl-actions {
+  min-width: calc(var(--gl-toolbox-width) - var(--gl-titlebar-end));
+}
+
+.gl-icon-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--gl-radius);
+  background: none;
+}
+
+.gl-icon-button .gl-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.gl-icon-button:hover:enabled {
+  background: var(--gl-hover);
+}
+
+.gl-icon-button:disabled {
+  opacity: 0.35;
+}
+
+.gl-icon-button[aria-pressed="true"] {
+  color: var(--gl-accent);
+}
+
+.gl-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--gl-accent);
+  color: var(--gl-on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+}
+
+.gl-address {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 860px;
+  height: 32px;
+  margin: 0 auto 0 0;
+  padding: 0 2px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--gl-radius);
+  background: var(--gl-well);
+}
+
+.gl-address:hover {
+  background: var(--gl-selected);
+}
+
+.gl-address:focus-within {
+  border-color: var(--gl-focus);
+  background: var(--gl-raised);
+}
+
+.gl-address[data-open] {
+  border-radius: var(--gl-radius) var(--gl-radius) 0 0;
+}
+
+.gl-address .gl-icon-button {
+  width: 28px;
+  height: 28px;
+  /* Smaller, as it is inside the corners of the address. */
+  border-radius: 4px;
+}
+
+.gl-address .gl-icon-button .gl-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.gl-site {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--gl-quiet);
+  font-size: 13px;
+}
+
+button.gl-site:hover {
+  background: var(--gl-hover);
+}
+
+.gl-site[data-security="insecure"],
+.gl-site[data-security="certificate-ignored"] {
+  color: var(--gl-danger);
+}
+
+.gl-address-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.gl-address-field input {
+  width: 100%;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  outline: 0;
+  background: none;
+  user-select: text;
+}
+
+.gl-address-field input::placeholder {
+  color: var(--gl-quiet);
+}
+
+.gl-address-field input[data-covered] {
+  color: transparent;
+}
+
+.gl-address-shown {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  color: var(--gl-quiet);
+  line-height: 30px;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-address-shown strong {
+  color: var(--gl-text);
+  font-weight: inherit;
+}
+
+.gl-zoom {
+  color: var(--gl-quiet);
+  font-size: 12px;
+}
+
+.gl-choices {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: -1px;
+  left: -1px;
+  padding: 4px;
+  border: 1px solid var(--gl-focus);
+  border-top-color: var(--gl-line);
+  border-radius: 0 0 var(--gl-radius) var(--gl-radius);
+  background: var(--gl-raised);
+  box-shadow: 0 12px 28px #1d182340;
+}
+
+.gl-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+
+.gl-choice[aria-selected="true"] {
+  background: var(--gl-hover);
+}
+
+.gl-choice-title,
+.gl-choice-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-choice-detail {
+  flex: 0 1 auto;
+  min-width: 80px;
+  color: var(--gl-quiet);
+  font-size: 13px;
+}
+
+/* The horizon is the upper edge of the stage. At rest nothing is there. */
+
+.gl-horizon {
+  position: relative;
+  flex: none;
+  height: var(--gl-horizon-height);
+  margin: 0 var(--gl-radius);
+}
+
+.gl-horizon::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--gl-light);
+  clip-path: inset(0 100% 0 0);
+  content: "";
+  opacity: 0;
+  transition: clip-path 0.2s, opacity 0.35s 0.2s;
+}
+
+.gl-horizon[data-load="waiting"]::after {
+  clip-path: inset(0 65% 0 0);
+  opacity: 1;
+  transition: clip-path 6s cubic-bezier(0.1, 0.8, 0.3, 1), opacity 0s;
+}
+
+.gl-horizon[data-load="receiving"]::after {
+  clip-path: inset(0 28% 0 0);
+  opacity: 1;
+  transition: clip-path 4s cubic-bezier(0.1, 0.8, 0.3, 1), opacity 0s;
+}
+
+.gl-horizon[data-load="rendering"]::after {
+  clip-path: inset(0 8% 0 0);
+  opacity: 1;
+  transition: clip-path 3s cubic-bezier(0.1, 0.8, 0.3, 1), opacity 0s;
+}
+
+.gl-horizon[data-load="idle"]::after {
+  clip-path: inset(0);
+}
+
+/* Bars above the stage */
+
+.gl-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 2px 4px 5px;
+}
+
+.gl-request p {
+  flex: 1;
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+
+.gl-find {
+  justify-content: flex-end;
+}
+
+.gl-find-count {
+  min-width: 74px;
+  color: var(--gl-quiet);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-find-count[data-none] {
+  color: var(--gl-danger);
+}
+
+.gl-input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--gl-line);
+  border-radius: 6px;
+  background: var(--gl-raised);
+  user-select: text;
+}
+
+.gl-button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--gl-line);
+  border-radius: 6px;
+  background: var(--gl-raised);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.gl-button:hover:enabled {
+  border-color: var(--gl-quiet);
+}
+
+.gl-button:disabled {
+  opacity: 0.5;
+}
+
+.gl-button[data-main] {
+  border-color: transparent;
+  background: var(--gl-accent);
+  color: var(--gl-on-accent);
+}
+
+.gl-text-button {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--gl-quiet);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.gl-text-button:hover {
+  color: var(--gl-text);
+  text-decoration: underline;
+}
+
+.gl-quiet {
+  color: var(--gl-quiet);
+}
+
+.gl-failure {
+  color: var(--gl-danger);
+}
+
+/* Built-in pages */
+
+.gl-newtab {
+  min-height: 100%;
+}
+
+.gl-dawn {
+  height: 150px;
+  background: radial-gradient(
+      60% 120% at 50% 100%,
+      light-dark(#ffc46b8c, #ffc46b59),
+      transparent 70%
+    ), radial-gradient(90% 150% at 50% 100%, light-dark(#f27a4d66, #d9486e59), transparent 75%),
+    linear-gradient(light-dark(#e4dbea, #1d1823), light-dark(#f6dfe0, #43283f));
+  border-bottom: 1px solid light-dark(#eebfae, #a9566a);
+}
+
+.gl-newtab-content {
+  display: grid;
+  gap: 32px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 36px 24px 48px;
+}
+
+.gl-newtab h2,
+.gl-sheet h2 {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.gl-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-tile {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--gl-line);
+  border-radius: 8px;
+  background: var(--gl-raised);
+  text-align: left;
+}
+
+.gl-tile:hover {
+  border-color: var(--gl-accent);
+}
+
+.gl-tile-title,
+.gl-tile-host {
+  overflow: hidden;
+  grid-column: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-tile > :first-child {
+  grid-row: 1;
+}
+
+.gl-tile-host {
+  color: var(--gl-quiet);
+  font-size: 12px;
+}
+
+.gl-sheet {
+  display: grid;
+  gap: 24px;
+  max-width: 720px;
+  /* It starts where the address does, however wide the window is. */
+  margin: 0 auto 0 0;
+  padding: 40px 24px 64px;
+}
+
+.gl-sheet h1,
+.gl-problem h1 {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.gl-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--gl-line);
+}
+
+.gl-row-time {
+  flex: none;
+  width: 62px;
+  color: var(--gl-quiet);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-row-link {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+button.gl-row-link:hover > :first-child {
+  text-decoration: underline;
+}
+
+.gl-row-link > :first-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-row-host {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--gl-quiet);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Search and a choice beside it */
+.gl-filter {
+  display: flex;
+  gap: 10px;
+}
+
+.gl-filter > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* What was found on pages: a few lines each, and what is known about it below */
+.gl-entry {
+  align-items: baseline;
+  padding: 8px 0;
+}
+
+.gl-entry-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.gl-entry-words {
+  display: -webkit-box;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+button.gl-entry-words:hover {
+  text-decoration: underline;
+}
+
+.gl-entry-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 2px;
+  color: var(--gl-quiet);
+  font-size: 13px;
+}
+
+/* Whom an entry answers, in one line above it. */
+.gl-entry-answers {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-bottom: 2px;
+  color: var(--gl-quiet);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.gl-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  /* Close to the search that it is a part of. */
+  margin: -12px 0;
+  color: var(--gl-quiet);
+  font-size: 13px;
+}
+
+.gl-accounts > .gl-text-button {
+  padding: 0;
+  color: var(--gl-accent);
+}
+
+.gl-entry-answers button,
+.gl-entry-about button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gl-accent);
+}
+
+.gl-entry-answers button:hover,
+.gl-entry-about button:hover {
+  text-decoration: underline;
+}
+
+.gl-entry:has(.gl-entry-look) {
+  align-items: flex-start;
+}
+
+.gl-entry:has(.gl-entry-look) > .gl-text-button {
+  padding-top: 0;
+}
+
+/* A picture of a part of a page. It keeps a frame, so that nobody takes it for a part of Gloren. */
+.gl-entry-look {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-radius);
+  background: none;
+  overflow: hidden;
+}
+
+button.gl-entry-look:hover {
+  border-color: var(--gl-accent);
+}
+
+.gl-entry-look img {
+  display: block;
+  max-width: 100%;
+}
+
+.gl-entry-change {
+  margin-top: 2px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.gl-entry-change span,
+.gl-entry-change del {
+  color: var(--gl-quiet);
+}
+
+.gl-entry-change ins {
+  text-decoration: none;
+}
+
+/* A sentence to read to its end, unlike an address. */
+.gl-row-says {
+  flex: 1;
+  min-width: 60%;
+  max-width: none;
+  white-space: normal;
+}
+
+.gl-download .gl-row-link {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gl-download .gl-row-link > * {
+  max-width: 100%;
+}
+
+.gl-download progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--gl-accent);
+}
+
+.gl-setting,
+.gl-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.gl-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--gl-accent);
+}
+
+.gl-sheet section > .gl-button {
+  margin: 8px 10px 0 0;
+}
+
+.gl-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 20px;
+  margin: 0;
+}
+
+.gl-facts dt {
+  color: var(--gl-quiet);
+}
+
+.gl-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.gl-problem {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 12vh 24px 48px;
+}
+
+.gl-problem > p {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.gl-problem > .gl-button {
+  margin: 8px 8px 8px 0;
+}
+
+.gl-warning {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--gl-danger);
+  border-radius: 8px;
+}
+
+.gl-warning .gl-button {
+  margin-top: 12px;
+}
+
+.gl-code {
+  color: var(--gl-quiet);
+  font-size: 12px;
+}
+
+/* The toolbox */
+
+.gl-side {
+  flex: none;
+  flex-direction: column;
+  width: var(--gl-toolbox-width);
+  background: var(--gl-frame);
+}
+
+.gl-side:not([hidden]) {
+  display: flex;
+}
+
+.gl-tools {
+  flex-direction: column;
+  gap: 26px;
+  min-height: 0;
+  padding: 2px 16px 20px 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.gl-tools:not([hidden]) {
+  display: flex;
+}
+
+.gl-tool-section {
+  display: grid;
+  flex: none;
+  gap: 12px;
+}
+
+.gl-tool-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.gl-about-page {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 4px 10px;
+  user-select: text;
+}
+
+.gl-about-page > :first-child {
+  margin-top: 2px;
+}
+
+.gl-about-title,
+.gl-about-text {
+  display: -webkit-box;
+  grid-column: 2;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.gl-about-text {
+  color: var(--gl-quiet);
+  font-size: 13px;
+  -webkit-line-clamp: 4;
+}
+
+.gl-tool-section .gl-facts {
+  gap: 4px 16px;
+  font-size: 13px;
+}
+
+.gl-tool-section .gl-facts:empty {
+  display: none;
+}
+
+.gl-zoom-tool {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gl-zoom-tool > :first-child {
+  flex: 1;
+}
+
+.gl-zoom-tool .gl-text-button {
+  min-width: 48px;
+  color: var(--gl-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* As many columns as fit, so a wider toolbox is a shorter one. */
+.gl-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 6px;
+}
+
+.gl-tool {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gl-well);
+  font-size: 13px;
+  text-align: left;
+}
+
+.gl-tool:hover {
+  background: var(--gl-selected);
+}
+
+.gl-tool .gl-icon {
+  color: var(--gl-quiet);
+}
+
+.gl-tool[aria-pressed="true"] .gl-icon {
+  color: var(--gl-accent);
+}
+
+.gl-tool span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-connection {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.gl-connection .gl-icon {
+  margin-top: 2px;
+  color: var(--gl-quiet);
+}
+
+.gl-connection:not([data-security="secure"]) .gl-icon {
+  color: var(--gl-danger);
+}
+
+.gl-connection strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.gl-permissions summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.gl-permissions summary .gl-icon {
+  color: var(--gl-quiet);
+  transition: rotate 0.15s;
+}
+
+.gl-permissions:not([open]) summary .gl-icon {
+  rotate: -90deg;
+}
+
+.gl-permissions summary .gl-quiet {
+  margin-left: auto;
+}
+
+.gl-permission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.gl-permission select {
+  flex: none;
+  height: 28px;
+  padding: 0 6px;
+}
+
+.gl-tools .gl-download {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 6px 0;
+}
+
+.gl-tools .gl-download .gl-row-link {
+  flex-basis: 100%;
+  padding: 0;
+}
+
+.gl-tools .gl-download .gl-text-button {
+  padding-left: 0;
+}
+
+/* What is on a page now */
+
+.gl-latest {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-entries-note {
+  font-size: 13px;
+}
+
+/* Versions of a page */
+
+.gl-version-note {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.gl-version summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-version[open] {
+  padding-bottom: 8px;
+}
+
+.gl-version > :not(summary) {
+  margin-left: 24px;
+  font-size: 13px;
+}
+
+.gl-version > .gl-text-button,
+.gl-version-note > .gl-text-button,
+.gl-version-tools > .gl-text-button {
+  padding-left: 0;
+}
+
+.gl-changes {
+  display: grid;
+  gap: 4px;
+  max-height: min(420px, 60vh);
+  margin: 2px 0 8px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  user-select: text;
+}
+
+.gl-changes:has(.gl-entry-body) {
+  gap: 10px;
+}
+
+.gl-changes li {
+  position: relative;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+/* A sign as well as a color, for those who do not see the one. */
+.gl-changes li::before {
+  position: absolute;
+  left: 0;
+  color: var(--gl-accent);
+  content: "+" / "New:";
+  font-weight: 650;
+}
+
+.gl-changes li[data-change="gone"] {
+  color: var(--gl-quiet);
+}
+
+.gl-changes li[data-change="gone"] img {
+  opacity: 0.6;
+}
+
+.gl-changes li[data-change="gone"]::before {
+  color: var(--gl-quiet);
+  content: "\2212" / "Gone:";
+}
+
+.gl-changes li[data-change="changed"]::before {
+  content: "~" / "Changed:";
+}
+
+.gl-version-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.gl-version-check,
+.gl-version-state {
+  font-size: 13px;
+}
+
+.gl-version-state + .gl-text-button {
+  padding-left: 0;
+}
+
+.gl-subhead {
+  margin: 18px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* AI in the toolbox */
+
+/* The textbox stays in its place. What is under it changes. */
+.gl-ask {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 2px 16px 18px 8px;
+}
+
+.gl-ask-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* As high as the button that comes and goes beside it, so that nothing moves. */
+.gl-ask-line .gl-quiet {
+  min-height: 27px;
+  padding: 4px 0;
+}
+
+.gl-chat {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0 16px 16px 8px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.gl-chat-status {
+  flex: none;
+  padding: 0 16px 16px 8px;
+}
+
+.gl-waiting {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding-bottom: 20px;
+}
+
+.gl-waiting p {
+  white-space: pre-wrap;
+}
+
+.gl-side-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 8px 6px;
+}
+
+.gl-side-head h2 {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.gl-side-settings {
+  display: grid;
+  gap: 16px;
+}
+
+.gl-side-settings + .gl-ai-access {
+  margin-top: 16px;
+}
+
+.gl-ai-access .gl-check + .gl-quiet {
+  margin-bottom: 8px;
+}
+
+.gl-cloud {
+  padding: 8px 10px;
+  border: 1px solid var(--gl-danger);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+/* Dialogs */
+
+.gl-dialog {
+  flex-direction: column;
+  width: min(480px, calc(100vw - 48px));
+  max-height: min(720px, calc(100vh - 64px));
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--gl-bar);
+  box-shadow: 0 0 0 1px var(--gl-line), 0 24px 64px #00000066;
+  color: var(--gl-text);
+}
+
+.gl-dialog[open] {
+  display: flex;
+}
+
+.gl-dialog::backdrop {
+  background: light-dark(#2c243040, #00000080);
+}
+
+.gl-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px 20px;
+}
+
+.gl-dialog h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.gl-dialog-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.gl-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--gl-line);
+}
+
+/* A pop-up window */
+
+/* Too small for a stage: the page goes to the edges. */
+[data-kind="popup"] .gl-column {
+  padding: 0;
+}
+
+[data-kind="popup"] .gl-stage {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.gl-popup-address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  white-space: nowrap;
+}
+
+.gl-popup-address strong {
+  flex: none;
+  max-width: 100%;
+  font-weight: 600;
+}
+
+.gl-popup-address span {
+  overflow: hidden;
+  color: var(--gl-quiet);
+  text-overflow: ellipsis;
+}
+
+/* The pane as a toolbar: an icon for each tab, whose title shows when the mouse rests on it. */
+
+[data-compact] .gl-steps {
+  width: auto;
+  margin-right: 6px;
+}
+
+[data-compact] .gl-pane {
+  align-items: stretch;
+  padding-left: 8px;
+}
+
+[data-compact] :is(.gl-tab-title, .gl-tab-button, .gl-new-tab span) {
+  display: none;
+}
+
+[data-compact] .gl-tab {
+  height: 36px;
+  padding-right: 0;
+}
+
+[data-compact] :is(.gl-tab-main, .gl-new-tab) {
+  justify-content: center;
+  padding: 0;
+}
+
+[data-compact] .gl-new-tab {
+  height: 36px;
+}
+
+[data-compact] .gl-tabs {
+  scrollbar-width: none;
+}
+
+[data-compact] .gl-private {
+  padding-inline: 0;
+  font-size: 10px;
+  text-align: center;
+}
+
+/* There is no room for the button that says a tab makes sound. */
+[data-compact] .gl-tab[data-audible]::after {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gl-accent);
+  content: "";
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-spinner {
+    animation-duration: 3s;
+  }
+
+  .gl-horizon::after {
+    transition: none !important;
+  }
+}
