@@ -18,6 +18,8 @@ import { type ReactNode, useState } from 'react';
 import { Assistant, type ToolboxView } from './assistant.tsx';
 import { EntryCard, useEntryPictures } from './entry-card.tsx';
 import { Icon, IconButton, type IconName, SiteIcon } from './icons.tsx';
+import { NotebookTrouble, PageNoteCard } from './note-parts.tsx';
+import { useNotebook, usePageNote } from './page-note.tsx';
 import { DownloadRow, useDownloads } from './pages.tsx';
 import { dayOf, languageOf, readingTime, sizeOf, visitsOf } from './text.ts';
 import { usePageInfo } from './use-page-info.ts';
@@ -38,6 +40,7 @@ export function Toolbox({
   visible,
   onClose,
   onCollection,
+  onNote,
 }: {
   host: GlorenHost;
   ai: AiHost;
@@ -47,6 +50,8 @@ export function Toolbox({
   onClose: () => void;
   /** Open the collection with what fits a search. */
   onCollection: (search: string) => void;
+  /** Open the notebook with a note. */
+  onNote: (id: string) => void;
 }) {
   const [view, setView] = useState<ToolboxView>('tools');
   const page = tab && !tab.internal && !tab.problem ? tab : null;
@@ -71,6 +76,14 @@ export function Toolbox({
         {page ? (
           <>
             <PageSection host={host} page={page} info={info} isPrivate={kind === 'private'} />
+            {kind === 'normal' && (
+              <NoteSection
+                host={host}
+                page={page}
+                visible={visible && showsTools}
+                onNote={onNote}
+              />
+            )}
             {versions?.entries && (
               <EntriesSection host={host} found={versions} onCollection={onCollection} />
             )}
@@ -88,6 +101,44 @@ export function Toolbox({
         <BrowserSection host={host} isPrivate={kind === 'private'} />
       </div>
     </>
+  );
+}
+
+/** What the notebook has about this page. Nothing until the person liked or remembered it. */
+function NoteSection({
+  host,
+  page,
+  visible,
+  onNote,
+}: {
+  host: GlorenHost;
+  page: TabState;
+  visible: boolean;
+  onNote: (id: string) => void;
+}) {
+  const { folder, problem } = useNotebook(host);
+  const found = usePageNote(host, page, visible);
+  const note = found?.note;
+  if (!note && !problem) return null;
+  return (
+    <Section title="In your notebook">
+      {problem && <NotebookTrouble host={host} problem={problem} folder={folder} />}
+      {note && (
+        <PageNoteCard
+          key={note.id}
+          host={host}
+          note={note}
+          saving={found.saving}
+          onlyLink={found.onlyLink}
+        />
+      )}
+      {note && (
+        <div className="gl-version-tools">
+          <TextButton onClick={() => onNote(note.id)}>Open in the notebook</TextButton>
+          <TextButton onClick={() => host.removeNote(note.id).catch(() => {})}>Remove</TextButton>
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -172,7 +223,7 @@ function PageSection({
       <div className="gl-tool-grid">
         <Tool icon="search" label="Find in page" onClick={run('find')} />
         {!isPrivate && (
-          <Tool icon="star" label="Bookmark" pressed={page.bookmarked} onClick={run('bookmark')} />
+          <Tool icon="star" label="Remember" pressed={page.remembered} onClick={run('remember')} />
         )}
         <Tool icon="copy" label="Copy address" onClick={run('copy-address')} />
         <Tool
@@ -341,6 +392,7 @@ function BrowserSection({ host, isPrivate }: { host: GlorenHost; isPrivate: bool
       <div className="gl-tool-grid">
         {!isPrivate && <Tool icon="history" label="History" onClick={run('history')} />}
         {!isPrivate && <Tool icon="list" label="Collection" onClick={run('collection')} />}
+        {!isPrivate && <Tool icon="notebook" label="Notebook" onClick={run('notebook')} />}
         {!isPrivate && <Tool icon="star" label="Bookmarks" onClick={run('bookmarks')} />}
         <Tool icon="download" label="Downloads" onClick={run('downloads')} />
         <Tool icon="reopen" label="Reopen tab" onClick={run('reopen-tab')} />

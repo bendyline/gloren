@@ -30,10 +30,11 @@ export function AiAccessChecks({ host }: { host: GlorenHost }) {
   );
   return (
     <div className="gl-ai-access">
-      {check('browsed', 'AI may look through what you browsed')}
+      {check('browsed', 'AI may look through your notebook and what you browsed')}
       <p className="gl-quiet">
-        When you ask it something, it can search what Gloren keeps from pages you visited: their
-        text, the posts, jobs and links on them, who you are there, and what changed.
+        When you ask it something, it can search your notebook, with what you wrote in it, and what
+        Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you
+        are there, and what changed.
       </p>
       {check('cloud', 'Cloud models may, too')}
       <p className="gl-quiet">
@@ -57,8 +58,8 @@ export function AskForAccess({
     <div className="gl-waiting">
       <p className="gl-quiet">
         {missing === 'browsed'
-          ? 'AI may not look through what you browsed: the text of pages you visited, the posts, jobs and links on them, who you are there, and what changed.'
-          : `${model.label} does not run on this computer. It needs a yes of its own to look through what you browsed.`}
+          ? 'AI may not look through your notebook and what you browsed: the text of pages you visited, the posts, jobs and links on them, who you are there, and what changed.'
+          : `${model.label} does not run on this computer. It needs a yes of its own to look through your notebook and what you browsed.`}
       </p>
       <button type="button" className="gl-button" onClick={onAllow}>
         Allow it and ask again…

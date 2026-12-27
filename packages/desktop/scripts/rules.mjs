@@ -20,7 +20,7 @@ const path = wanted && resolve(process.env.INIT_CWD ?? '.', wanted);
 const files = path?.endsWith('.json')
   ? [JSON.parse(readFileSync(path, 'utf8'))].flat()
   : SITE_FILES.filter(({ site }) => !wanted || site === wanted);
-const reader = join(import.meta.dirname, '..', 'dist', 'page', 'reader.js');
+const reader = join(import.meta.dirname, '..', 'dist', 'reader', 'reader.js');
 if (files.length === 0) throw new Error(`There are no rules for ${wanted}`);
 if (!existsSync(reader)) throw new Error('Run `pnpm build` first.');
 const code = readFileSync(reader, 'utf8');

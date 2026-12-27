@@ -48,10 +48,11 @@ export async function launch(
     // Follow the app, where Playwright would force the light theme.
     colorScheme: null,
     args: [...args, desktopRoot, `--user-data-dir=${join(folder, 'data')}`],
-    // Never the Gezel of whoever runs this.
+    // Never the Gezel or the notebook of whoever runs this.
     env: {
       ...(process.env as Record<string, string>),
       GEZEL_HOME: join(folder, 'gezel'),
+      GLOREN_HOME: join(folder, 'gloren'),
       ...env,
     },
   });

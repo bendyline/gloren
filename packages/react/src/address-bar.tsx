@@ -9,8 +9,9 @@ import {
   addressParts,
   interpretAddress,
 } from '@bendyline/gloren';
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Icon, IconButton, type IconName, SiteIcon } from './icons.tsx';
+import { StarPanel } from './page-note.tsx';
 
 interface Choice {
   readonly key: string;
@@ -26,11 +27,15 @@ export function AddressBar({
   tab,
   isPrivate,
   onSuggesting,
+  onNote,
 }: {
   host: GlorenHost;
   tab: TabState | null;
   isPrivate: boolean;
+  /** Something hangs from the address, over the page. */
   onSuggesting: (open: boolean) => void;
+  /** Open the notebook with a note. */
+  onNote: (id: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -45,8 +50,18 @@ export function AddressBar({
   const address = !tab || tab.internal === 'newtab' ? '' : tab.url;
   const choices = typed?.trim() ? choicesFor(typed, engine, found) : [];
   const open = focused && choices.length > 0;
+  const canRemember = !isPrivate && tab !== null && !tab.internal && !tab.problem;
+  /** The page whose note hangs from the star. */
+  const [starred, setStarred] = useState<string | null>(null);
+  const showsStar = canRemember && starred === tab.url && !open;
+  const closeStar = useCallback(() => setStarred(null), []);
 
-  useEffect(() => onSuggesting(open), [open, onSuggesting]);
+  useEffect(() => onSuggesting(open || showsStar), [open, showsStar, onSuggesting]);
+  const url = tab?.url ?? null;
+  useEffect(
+    () => host.onEvent((event) => event.kind === 'remembered' && setStarred(url)),
+    [host, url],
+  );
   useEffect(() => () => onSuggesting(false), [onSuggesting]);
 
   useEffect(() => {
@@ -165,13 +180,26 @@ export function AddressBar({
           onClick={() => host.setPinned(tab.id, !tab.pinned)}
         />
       )}
-      {!isPrivate && tab && !tab.internal && !tab.problem && (
-        <IconButton
-          name="star"
-          label={tab.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-          filled={tab.bookmarked}
-          pressed={tab.bookmarked}
-          onClick={() => host.toggleBookmark()}
+      {canRemember && (
+        <span className="gl-star" data-star>
+          <IconButton
+            name="star"
+            label={tab.remembered ? 'In your notebook' : 'Remember this page'}
+            filled={tab.remembered}
+            pressed={tab.remembered}
+            onClick={() => (showsStar ? closeStar() : host.run('remember'))}
+          />
+        </span>
+      )}
+      {showsStar && (
+        <StarPanel
+          host={host}
+          page={tab}
+          onNote={(id) => {
+            closeStar();
+            onNote(id);
+          }}
+          onClose={closeStar}
         />
       )}
       {open && (

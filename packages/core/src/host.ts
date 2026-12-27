@@ -6,6 +6,8 @@ import type {
   ChangesLookup,
   EntriesFound,
   EntryLookup,
+  FoundNotes,
+  NoteLookup,
   PageLookup,
   PagesFound,
 } from './ai.ts';
@@ -34,6 +36,15 @@ import type {
   VersionsSize,
   WindowState,
 } from './model.ts';
+import type {
+  Note,
+  NoteChanged,
+  NoteChanges,
+  NoteQuery,
+  NotebookState,
+  NotesFound,
+  PageNote,
+} from './notebook.ts';
 
 export type RequestAnswer =
   | { readonly kind: 'allow' }
@@ -55,10 +66,12 @@ export interface Insets {
 export type HostEvent =
   | { readonly kind: 'window'; readonly state: WindowState }
   | { readonly kind: 'downloads'; readonly downloads: readonly Download[] }
-  /** Bookmarks, history, versions, a site's permissions or what AI may look up changed. */
+  /** The notebook, history, versions, a site's permissions or what AI may look up changed. */
   | { readonly kind: 'data' }
   | { readonly kind: 'focus-address' }
   | { readonly kind: 'open-find' }
+  /** The person remembered the page in front, so show what they can do with that. */
+  | { readonly kind: 'remembered' }
   | { readonly kind: 'toggle-toolbox' };
 
 /**
@@ -103,8 +116,7 @@ export interface GlorenHost {
   showSiteMenu(x: number, y: number): Promise<void>;
   showTabMenu(id: string, x: number, y: number): Promise<void>;
 
-  toggleBookmark(): Promise<void>;
-  removeBookmark(url: string): Promise<void>;
+  /** The pages in the notebook that the person remembered. */
   getBookmarks(): Promise<readonly Bookmark[]>;
   getHistory(search: string, before: number | null): Promise<readonly HistoryEntry[]>;
   removeHistory(url: string): Promise<void>;
@@ -163,6 +175,27 @@ export interface GlorenHost {
   /** Show the folder with all versions, which other programs can read. */
   showVersionsFolder(): Promise<void>;
 
+  getNotebook(): Promise<NotebookState>;
+  /** Fifty at a time. */
+  findNotes(query: NoteQuery): Promise<NotesFound>;
+  getNote(id: string): Promise<Note | null>;
+  /** The note of the page in the active tab. Null when no page shows that could have one. */
+  getPageNote(): Promise<PageNote | null>;
+  /** Save the text of the page in the active tab, though so far only its link was kept. */
+  savePageText(): Promise<void>;
+  /** Begin a note of the person's own. Returns its id. */
+  addNote(): Promise<string>;
+  /** Written only when the file is still the one with this version. */
+  changeNote(id: string, version: string, changes: NoteChanges): Promise<NoteChanged>;
+  /** Move a note to the recycle bin. Asks first when the person wrote something in it. */
+  removeNote(id: string): Promise<boolean>;
+  /** A picture that a note names, as a `data:` image. Null when it is not in the notebook. */
+  getNotePicture(id: string, name: string): Promise<string | null>;
+  /** Show the file of a note, or without one the whole notebook, in the file manager. */
+  showNoteFile(id: string | null): Promise<void>;
+  /** Let the person choose another folder for the notebook. Returns where it is then. */
+  moveNotebook(): Promise<NotebookState>;
+
   /** The text of the page in the active tab. Only ever because the person asked the assistant. */
   readPage(offset: number, length: number): Promise<PageText>;
   getAiAccess(): Promise<AiAccess>;
@@ -172,6 +205,7 @@ export interface GlorenHost {
   findEntriesForAi(query: EntryLookup): Promise<AiAnswer<EntriesFound>>;
   findChangesForAi(query: ChangesLookup): Promise<AiAnswer<ChangesFound>>;
   searchPagesForAi(query: PageLookup): Promise<AiAnswer<PagesFound>>;
+  searchNotebookForAi(query: NoteLookup): Promise<AiAnswer<FoundNotes>>;
 
   onEvent(listener: (event: HostEvent) => void): () => void;
 }
@@ -204,8 +238,6 @@ const METHODS = [
   'showMainMenu',
   'showSiteMenu',
   'showTabMenu',
-  'toggleBookmark',
-  'removeBookmark',
   'getBookmarks',
   'getHistory',
   'removeHistory',
@@ -239,12 +271,24 @@ const METHODS = [
   'forgetAccount',
   'getEntryPicture',
   'showVersionsFolder',
+  'getNotebook',
+  'findNotes',
+  'getNote',
+  'getPageNote',
+  'savePageText',
+  'addNote',
+  'changeNote',
+  'removeNote',
+  'getNotePicture',
+  'showNoteFile',
+  'moveNotebook',
   'readPage',
   'getAiAccess',
   'allowAi',
   'findEntriesForAi',
   'findChangesForAi',
   'searchPagesForAi',
+  'searchNotebookForAi',
 ] as const satisfies readonly HostMethod[];
 
 export const HOST_CHANNELS = Object.fromEntries(

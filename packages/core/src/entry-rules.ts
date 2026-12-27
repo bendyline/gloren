@@ -86,6 +86,13 @@ const AnswersSchema = z.strictObject({
     .optional(),
 });
 
+/**
+ * What a person can do to an entry, and the site then shows on it. `liked` puts it into their
+ * notebook, if they want that.
+ */
+const MARKS = ['liked'] as const;
+export type Mark = (typeof MARKS)[number];
+
 const Find = z.strictObject({
   kind: z.string().min(1).max(40),
   /** The pages this is for. All of the site when missing. */
@@ -100,6 +107,10 @@ const Find = z.strictObject({
   id: PlacesSchema,
   fields: z.record(z.string().min(1).max(40), PlacesSchema),
   answers: AnswersSchema.optional(),
+  /** Something in an entry that is only there once the person who is signed in did this to it. */
+  marks: z.record(z.string().min(1).max(40), Selector).optional(),
+  /** The pictures and films that belong to what an entry says, and not to who wrote it. */
+  pictures: Selector.optional(),
 });
 
 /** The part of a site's data that is about its entries. */
@@ -132,6 +143,8 @@ export interface EntryRule {
   readonly id: readonly Place[];
   readonly fields: Readonly<Record<string, readonly Place[]>>;
   readonly answers: AnswerRule | null;
+  readonly marks: Readonly<Partial<Record<Mark, string>>>;
+  readonly pictures: string | null;
 }
 
 export interface AnswerRule {
@@ -161,7 +174,8 @@ function answerRuleOf(answers: z.infer<typeof AnswersSchema>): AnswerRule {
 
 /** The rules that this Gloren can follow. It leaves out a kind and a field that it does not know. */
 export function entryRulesOf(site: string, { finds }: EntryRules): EntryRule[] {
-  return finds.flatMap(({ kind, pages, list, more, id, fields, item, answers }): EntryRule[] => {
+  return finds.flatMap((find): EntryRule[] => {
+    const { kind, pages, list, more, id, fields, item, answers, marks = {}, pictures } = find;
     if (!isEntryKind(kind)) return [];
     const known = Object.entries(fields).filter(([name]) => fieldType(kind, name) !== null);
     const rule = {
@@ -172,6 +186,10 @@ export function entryRulesOf(site: string, { finds }: EntryRules): EntryRule[] {
       id: placesOf(id),
       fields: Object.fromEntries(known.map(([name, places]) => [name, placesOf(places)])),
       answers: answers && fieldType(kind, 'parent') !== null ? answerRuleOf(answers) : null,
+      marks: Object.fromEntries(
+        MARKS.flatMap((mark) => (marks[mark] ? [[mark, marks[mark]] as const] : [])),
+      ),
+      pictures: pictures ?? null,
     };
     if (typeof list === 'string') return [{ ...rule, pages: pages ?? null, list }];
     return Object.entries(list).map(([page, list]) => ({ ...rule, pages: [page], list }));
@@ -184,7 +202,7 @@ export const ruleForPath = (rules: readonly EntryRule[], path: string): EntryRul
 
 /** What is wrong with the rules in ways that the schema cannot say. */
 export function entryRuleProblems({ finds }: EntryRules): string[] {
-  return finds.flatMap(({ kind, pages, list, more, fields, answers }, index) => {
+  return finds.flatMap(({ kind, pages, list, more, fields, answers, marks = {} }, index) => {
     const at = `entries.finds.${index}`;
     if (!isEntryKind(kind)) {
       return [`${at}: unknown kind "${kind}", known are ${Object.keys(ENTRY_KINDS).join(', ')}`];
@@ -194,6 +212,9 @@ export function entryRuleProblems({ finds }: EntryRules): string[] {
     const wrong = (is: boolean, says: string) => (is ? [`${at}: ${says}`] : []);
     return [
       ...unknown.map((name) => `${at}: a ${kind} has no "${name}"`),
+      ...Object.keys(marks)
+        .filter((mark) => !MARKS.some((known) => known === mark))
+        .map((mark) => `${at}: unknown mark "${mark}", known are ${MARKS.join(', ')}`),
       ...wrong(
         more !== undefined && lists.every((one) => one === 'part'),
         '"more" is not for a list that only shows a part',

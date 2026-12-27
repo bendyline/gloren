@@ -6,5 +6,6 @@ export * from './entry-rules.ts';
 export * from './host-requests.ts';
 export * from './host.ts';
 export * from './model.ts';
+export * from './notebook.ts';
 export * from './paths.ts';
 export * from './site-data.ts';

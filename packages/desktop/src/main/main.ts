@@ -1,6 +1,12 @@
 import { mkdirSync, watch } from 'node:fs';
 import { join } from 'node:path';
-import { type Command, type HostEvent, accountRuleFor, entryRuleFor } from '@bendyline/gloren';
+import {
+  type Command,
+  type HostEvent,
+  accountRuleFor,
+  entryRuleFor,
+  isWebUrl,
+} from '@bendyline/gloren';
 import {
   BaseWindow,
   Notification,
@@ -12,15 +18,19 @@ import {
   nativeTheme,
   protocol,
   session,
+  shell,
 } from 'electron';
 import { AiGate } from './ai-access.ts';
 import { createAssistant, serveAssistant } from './assistant.ts';
 import { EntryPictures } from './entry-pictures.ts';
 import { registerHostMethods } from './host-methods.ts';
+import { LikeKeeper } from './like-keeper.ts';
 import { setApplicationMenu } from './menus.ts';
+import { NotebookHost, glorenHome } from './notebook-host.ts';
 import { PageArchive } from './page-archive.ts';
 import { sayChanges } from './page-changes.ts';
 import { PageChecks } from './page-checks.ts';
+import { PageMemory } from './page-memory.ts';
 import { PageSearch } from './page-search.ts';
 import { isLocalUrl, isTrustedRendererUrl } from './renderer-origin.ts';
 import { serveRenderer } from './renderer-protocol.ts';
@@ -152,6 +162,27 @@ async function start(): Promise<void> {
     },
   });
 
+  // The notebook
+
+  const notebook = new NotebookHost({
+    store,
+    index: join(folder, 'notebook.sqlite'),
+    home: glorenHome(),
+    trash: (path) => shell.trashItem(path),
+    changed() {
+      notebookChanged();
+      likes.retry();
+    },
+  });
+  const notebookChanged = () => {
+    broadcast({ kind: 'data' });
+    // The star shows what is in it.
+    for (const window of windows) window.changed();
+  };
+  const inNotebook = { notebook, store, archive, rulesFor, changed: notebookChanged };
+  const memory = new PageMemory(inNotebook);
+  const likes = new LikeKeeper(inNotebook);
+
   // Tabs for the next run
 
   let saving: NodeJS.Timeout | null = null;
@@ -174,7 +205,11 @@ async function start(): Promise<void> {
     openWindow,
     broadcast,
     tabsChanged: saveSoon,
-    pageShown: (tab) => keeper.shown(tab),
+    pageShown(tab) {
+      keeper.shown(tab);
+      likes.shown(tab);
+    },
+    pageTouched: (tab) => likes.pressed(tab),
     windowClosed(window) {
       if (!quitting) saveNow();
       windows.delete(window);
@@ -194,6 +229,8 @@ async function start(): Promise<void> {
   function openWindow(options: WindowOptions): GlorenWindow {
     const window = new GlorenWindow(host, options);
     windows.add(window);
+    // The person may come back from a program in which they changed a note.
+    window.window.on('focus', () => notebook.look());
     if (process.env.GLOREN_DEV === '1' && !app.isPackaged) reloadOnRebuild(window);
     return window;
   }
@@ -221,13 +258,15 @@ async function start(): Promise<void> {
   const profileWindow = (window: GlorenWindow) =>
     window.kind === 'normal' ? window : openNormal();
 
-  function toggleBookmark(window: GlorenWindow): void {
-    const state = window.active?.state();
-    if (!state || !window.active?.showsPage || window.space.isPrivate) return;
-    if (state.bookmarked) store.removeBookmark(state.url);
-    else store.addBookmark(state.url, state.title);
-    window.dataChanged();
-    window.changed();
+  /** Then the star shows the note, also of a page that was remembered before. */
+  function remember(window: GlorenWindow): void {
+    const { active: tab, space } = window;
+    if (!tab?.showsPage || space.isPrivate || !isWebUrl(tab.webUrl)) return;
+    // What fails here stays a bookmark, and gets its note later.
+    memory.remember(tab).catch((error: Error) => console.warn(`[notebook] ${error.message}`));
+    // The person writes there next, also after the shortcut, which they press in the page.
+    window.ui.webContents.focus();
+    window.send({ kind: 'remembered' });
   }
 
   const commands: Readonly<Record<Command, (window: GlorenWindow) => unknown>> = {
@@ -261,7 +300,8 @@ async function start(): Promise<void> {
     'zoom-out': (window) => window.active?.zoom('out'),
     'zoom-reset': (window) => window.active?.zoom('reset'),
     'full-screen': ({ window }) => window.setFullScreen(!window.isFullScreen()),
-    bookmark: toggleBookmark,
+    remember,
+    notebook: (window) => profileWindow(window).showInternal('notebook'),
     bookmarks: (window) => profileWindow(window).showInternal('bookmarks'),
     history: (window) => profileWindow(window).showInternal('history'),
     collection: (window) => profileWindow(window).showInternal('collection'),
@@ -297,6 +337,8 @@ async function start(): Promise<void> {
     keeper,
     pictures,
     checks,
+    notebook,
+    memory,
     gate,
     rulesFor,
     openUrl: openInFront,
@@ -348,6 +390,7 @@ async function start(): Promise<void> {
       checks.stop();
       // What it does not learn of any more, it finds at the next start.
       await search.close();
+      await notebook.close();
       await archive.close();
       await profile.flush().catch(() => {});
       await assistant.dispose().catch(() => {});
@@ -363,6 +406,7 @@ async function start(): Promise<void> {
   if (windows.size === 0) openNormal();
 
   checks.start();
+  notebook.start();
   void archive
     .tidy()
     .catch((error: Error) => console.warn(`[versions] ${error.message}`))

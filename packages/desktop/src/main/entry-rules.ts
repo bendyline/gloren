@@ -10,10 +10,16 @@ import {
   isWebUrl,
 } from '@bendyline/gloren';
 import { z } from 'zod';
+import type { PictureName } from '../page/dom.ts';
 
 export interface Entry {
   readonly id: string;
   readonly fields: EntryFields;
+}
+
+/** An entry that goes into the notebook. */
+export interface PickedEntry extends Entry {
+  readonly pictures: readonly (PictureName & { readonly alt: string })[];
 }
 
 /** What a rule found on a page, checked. */
@@ -77,6 +83,17 @@ const EntrySchema = z.object({
   id: z.string().min(1).max(200),
   fields: z.record(z.string(), z.string().max(4_000)),
 });
+const PickedSchema = z.object({
+  id: z.string().min(1).max(200),
+  fields: z.record(z.string(), z.string().max(40_000)),
+  pictures: z
+    .array(z.object({ url: z.string(), savedAs: z.string(), alt: z.string().max(2_000) }))
+    .max(20),
+});
+const MarksSchema = z.object({
+  liked: z.array(z.unknown()).max(100),
+  unliked: z.array(z.string().min(1).max(200)).max(1_000),
+});
 const FoundSchema = z.object({
   items: z.number(),
   nameless: z.number(),
@@ -91,9 +108,44 @@ const hashes = new WeakMap<EntryRule, string>();
 function hashOf(rule: EntryRule): string {
   const known = hashes.get(rule);
   if (known) return known;
-  const hash = createHash('sha256').update(JSON.stringify(rule)).digest('hex').slice(0, 12);
+  // What the person did to an entry, and its pictures, are not a part of what is found.
+  const { marks: _marks, pictures: _pictures, ...finds } = rule;
+  const hash = createHash('sha256').update(JSON.stringify(finds)).digest('hex').slice(0, 12);
   hashes.set(rule, hash);
   return hash;
+}
+
+/** Null when they say nothing, and the entry is only a number. */
+function fieldsOf(kind: EntryKind, read: Record<string, string>, now: number): EntryFields | null {
+  const values = Object.entries(read).flatMap(([name, text]) => {
+    const type = fieldType(kind, name);
+    const value = type && typedValue(type, text, now);
+    return value === null ? [] : [[name, value] as const];
+  });
+  return values.length > 0 ? Object.fromEntries(values) : null;
+}
+
+/** Null when it is not an entry, or says nothing. */
+export function pickedEntry(read: unknown, rule: EntryRule, now = Date.now()): PickedEntry | null {
+  const parsed = PickedSchema.safeParse(read);
+  const fields = parsed.success ? fieldsOf(rule.kind, parsed.data.fields, now) : null;
+  if (!parsed.data || !fields) return null;
+  const pictures = parsed.data.pictures.filter(({ url }) => isWebUrl(url) && url.length <= 2_048);
+  return { id: parsed.data.id, fields, pictures };
+}
+
+/** What the person did to entries, as a page tells it. */
+export interface FoundMarks {
+  readonly liked: readonly PickedEntry[];
+  /** Ids of entries that they liked before. */
+  readonly unliked: readonly string[];
+}
+
+export function foundMarks(read: unknown, rule: EntryRule, now = Date.now()): FoundMarks {
+  const parsed = MarksSchema.safeParse(read);
+  if (!parsed.success) return { liked: [], unliked: [] };
+  const { liked, unliked } = parsed.data;
+  return { liked: liked.flatMap((one) => pickedEntry(one, rule, now) ?? []), unliked };
 }
 
 function checked(
@@ -113,14 +165,9 @@ function checked(
     entries: entries.flatMap((one): Entry[] => {
       const parsed = EntrySchema.safeParse(one);
       if (!parsed.success) return [];
-      const { id, fields } = parsed.data;
-      const values = Object.entries(fields).flatMap(([name, text]) => {
-        const type = fieldType(kind, name);
-        const value = type && typedValue(type, text, now);
-        return value === null ? [] : [[name, value] as const];
-      });
-      // Without anything to say, it is only a number.
-      return values.length > 0 ? [{ id, fields: Object.fromEntries(values) }] : [];
+      const { id } = parsed.data;
+      const fields = fieldsOf(kind, parsed.data.fields, now);
+      return fields ? [{ id, fields }] : [];
     }),
   };
 }

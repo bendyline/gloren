@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { QUERY_STOP_WORDS } from '@bendyline/gezel-knowledge/browser';
 import {
   LiveIndex,
   type LiveSearchHit,
@@ -16,6 +15,7 @@ import {
   type PagesFound,
   isUnder,
 } from '@bendyline/gloren';
+import { searchWords } from './live-search.ts';
 import { LastSaid } from './page-changes.ts';
 import { textIn } from './page-files.ts';
 
@@ -337,24 +337,7 @@ export class PageIndex {
     // It leaves documents out after it has chosen the best passages, so those have to be enough.
     const perDocument =
       exclude.size > 0 ? Math.max(3, Math.ceil(this.#index.stats().chunks / PASSAGES_PER_HIT)) : 3;
-    const options = { limit: HITS, perDocument, exclude };
-    const hits = this.#index.search(words, options);
-    if (hits.length > 0) return hits;
-    // It also leaves out words that are in most passages, even when the others are nowhere.
-    // That is right for thousands of pages, but not for the first few.
-    const best = new Map<number, LiveSearchHit>();
-    for (const word of new Set(
-      words
-        .toLowerCase()
-        .match(/[\p{L}\p{N}_]+/gu)
-        ?.slice(0, 16),
-    )) {
-      if (QUERY_STOP_WORDS.has(word)) continue;
-      for (const hit of this.#index.search(word, options)) {
-        if (hit.score > (best.get(hit.chunk)?.score ?? 0)) best.set(hit.chunk, hit);
-      }
-    }
-    return [...best.values()].sort((a, b) => b.score - a.score).slice(0, HITS);
+    return searchWords(this.#index, words, { limit: HITS, perDocument, exclude });
   }
 
   #add(found: Map<number, Found[]>, hit: LiveSearchHit, passage: string, query: PageLookup): void {

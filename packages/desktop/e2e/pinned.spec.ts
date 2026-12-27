@@ -63,7 +63,7 @@ test.afterAll(async () => {
 test('pins the page from the address bar, and lists it above the others', async () => {
   expect(await lists()).toEqual([[], ['A', 'B', 'C', 'D']]);
   await tab('C').click();
-  await expect(button('Bookmark this page')).toBeVisible();
+  await expect(button('Remember this page')).toBeVisible();
   await button('Pin this page').click();
   await expect.poll(lists).toEqual([['C'], ['A', 'B', 'D']]);
   await expect(button('Unpin this page')).toHaveAttribute('aria-pressed', 'true');

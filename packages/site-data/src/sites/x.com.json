@@ -152,7 +152,11 @@
             ],
             "end": "main h2:not(article *)"
           }
-        }
+        },
+        "marks": {
+          "liked": "[data-testid='unlike'], [data-engagement-action='unlike'], [data-engagement-action='like'] button[aria-pressed='true']"
+        },
+        "pictures": ":is(img[src*='//pbs.twimg.com/media/'], video[poster*='//pbs.twimg.com/']):not(article div[role='link'] *, article [data-href] *)"
       }
     ]
   }

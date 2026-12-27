@@ -18,7 +18,19 @@ A change that weakens one of these needs the maintainer's approval first.
 
 ## Git belongs to the user
 
-Do not create branches or pull requests, commit or push unless the user asks for it in the current request.
+- **Do not create branches, worktrees or pull requests.** The user owns all branch, pull request and worktree management.
+- **Do not stage, commit or push.** Leave changes uncommitted in the checked-out branch, for the user to review and commit. If
+  the user asks for one of these in the current request, do that one, and take it for that request only.
+- **Never run a git command that discards work**: no `checkout`, `switch`, `restore`, `reset`, `stash`, `clean`, `revert`, `rebase`,
+  `merge`, `cherry-pick` or `apply -R`, and nothing with `--force`. The working tree often has changes that exist nowhere else,
+  from the user or from another agent. That goes for a bad edit of your own, too: repair it by editing.
+- If a task seems to need a branch or a pull request, say so and let the user decide.
+
+Reading is always fine: `git status`, `diff`, `log`, `show`, `blame`. Look at the diff of a file before you change it, so that you know
+whose work is in it.
+
+**This repository is public.** No names, addresses or paths of real people in code, tests, documents or pictures, and no
+pages saved from somebody's own accounts.
 
 ## Commands
 

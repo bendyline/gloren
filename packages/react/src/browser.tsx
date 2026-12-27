@@ -1,6 +1,13 @@
 import type { AiHost } from '@bendyline/gezel-app-kit';
 import type { GlorenHost, Settings, TabState, WindowState } from '@bendyline/gloren';
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AddressBar } from './address-bar.tsx';
 import { FindBar } from './find-bar.tsx';
 import { Icon, IconButton } from './icons.tsx';
@@ -51,6 +58,13 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
   const [resizing, setResizing] = useState(false);
   /** What the collection should look for as it opens. */
   const [asked, setAsked] = useState('');
+  /** Which note the notebook should show as it opens. */
+  const [note, setNote] = useState<string | null>(null);
+  const openNote = (id: string) => {
+    setNote(id);
+    void host.run('notebook');
+  };
+  const noteShown = useCallback(() => setNote(null), []);
   const narrow = useNarrow();
   const stage = useRef<HTMLDivElement>(null);
   const tab = state.tabs.find(({ id }) => id === state.activeId) ?? null;
@@ -111,6 +125,7 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
             toolbox={toolbox === 'open'}
             onToolbox={toggleToolbox}
             onSuggesting={setSuggesting}
+            onNote={openNote}
           />
         )}
       </header>
@@ -145,6 +160,8 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
               tab={tab}
               asked={asked}
               onAsked={() => setAsked('')}
+              note={note}
+              onNote={noteShown}
             />
           </div>
         </div>
@@ -179,6 +196,7 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
                 setAsked(search);
                 void host.run('collection');
               }}
+              onNote={openNote}
             />
           </aside>
         )}
@@ -195,6 +213,7 @@ function Toolbar({
   toolbox,
   onToolbox,
   onSuggesting,
+  onNote,
 }: {
   host: GlorenHost;
   state: WindowState;
@@ -202,6 +221,7 @@ function Toolbar({
   toolbox: boolean;
   onToolbox: () => void;
   onSuggesting: (open: boolean) => void;
+  onNote: (id: string) => void;
 }) {
   return (
     <div className="gl-toolbar" role="toolbar" aria-label="Navigation">
@@ -235,6 +255,7 @@ function Toolbar({
         tab={tab}
         isPrivate={state.kind === 'private'}
         onSuggesting={onSuggesting}
+        onNote={onNote}
       />
       <div className="gl-actions">
         <DownloadsButton host={host} running={state.downloadsRunning} />
@@ -259,12 +280,16 @@ function Content({
   tab,
   asked,
   onAsked,
+  note,
+  onNote,
 }: {
   host: GlorenHost;
   state: WindowState;
   tab: TabState | null;
   asked: string;
   onAsked: () => void;
+  note: string | null;
+  onNote: () => void;
 }) {
   if (tab?.internal) {
     return (
@@ -275,6 +300,8 @@ function Content({
           kind={state.kind}
           asked={asked}
           onAsked={onAsked}
+          note={note}
+          onNote={onNote}
         />
       </main>
     );

@@ -28,6 +28,8 @@ export default defineConfig({
     conditions: ['@bendyline/source', ...defaultClientConditions],
     // One copy of each, whichever package asks.
     dedupe: ['react', 'react-dom'],
+    // squisq draws diagrams with it. The interface shows their text, and leaves out 3 MB of code.
+    alias: { mermaid: page('no-mermaid.ts') },
   },
   build: {
     outDir: '../../dist/renderer',

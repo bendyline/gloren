@@ -1,11 +1,12 @@
 import type { Account, ChangeCounts, EntryFields, EntryKind, KeptEntry } from './entries.ts';
 import type { PageVersion } from './model.ts';
+import type { NoteHead, NoteKind } from './notebook.ts';
 
 // What AI may look up
 
 /** What the person allowed, once and for all chats. Both are off until they say yes. */
 export interface AiAccess {
-  /** To look through what Gloren keeps from the pages they browsed. */
+  /** To look through their notebook, and what Gloren keeps from the pages they browsed. */
   readonly browsed: boolean;
   /** The same for a model that does not run on this computer. It only counts with the first. */
   readonly cloud: boolean;
@@ -23,13 +24,14 @@ export function missingAccess({ browsed, cloud }: AiAccess, isLocal: boolean): A
 }
 
 /**
- * The tools that look through what was browsed. What they find becomes a part of the chat, and
- * goes to the model again with every question, also to another model.
+ * The tools that look through the notebook and what was browsed. What they find becomes a part of
+ * the chat, and goes to the model again with every question, also to another model.
  */
 export const BROWSED_TOOLS = {
   search: 'search_pages',
   find: 'find_entries',
   changes: 'page_changes',
+  notebook: 'search_notebook',
 } as const;
 export const isBrowsedTool = (name: string): boolean =>
   Object.values(BROWSED_TOOLS).some((tool) => tool === name);
@@ -133,6 +135,29 @@ export interface PagesFound {
   /** On how many pages the words were looked for. */
   readonly pages: number;
   /** How many pages still have to be read before they can be searched. */
+  readonly waiting: number;
+  readonly keeping: boolean;
+}
+
+/** What to look for in the notebook. The times are about when a note came into it. */
+export interface NoteLookup extends PageLookup {
+  readonly kind: NoteKind | null;
+  readonly tag: string | null;
+}
+
+export interface FoundNote
+  extends Omit<NoteHead, 'own' | 'saved' | 'picture' | 'file' | 'copies' | 'site'> {
+  /** Parts of what the person wrote, and of what others did. Markdown. */
+  readonly own: readonly string[];
+  readonly saved: readonly string[];
+}
+
+export interface FoundNotes {
+  /** The best matches first, or without words the latest. */
+  readonly found: readonly FoundNote[];
+  readonly more: boolean;
+  /** How many notes there are in all, and how many files still have to be read. */
+  readonly notes: number;
   readonly waiting: number;
   readonly keeping: boolean;
 }

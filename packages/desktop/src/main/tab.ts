@@ -31,6 +31,8 @@ const ABORTED = -3;
 const NO_HTTPS = new Set([-100, -101, -102, -104, -107, -109, -113, -118, -324]);
 /** Chromium lets a click count for this long, too. */
 const GESTURE_MS = 5_000;
+/** What only a person does, by its name in `input-event`. */
+const PRESSES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'gestureTap']);
 const LARGEST_ICON = 256 * 1024;
 const MOST_ENTRIES = 50;
 const MOST_REQUESTS = 4;
@@ -57,7 +59,7 @@ export function pagePreferences(space: Space): WebPreferences {
 export interface TabOwner {
   readonly space: Space;
   changed(): void;
-  /** Bookmarks, history or decisions changed. */
+  /** The notebook, history or decisions changed. */
   dataChanged(): void;
   tabClosed(tab: Tab): void;
   attach(tab: Tab): void;
@@ -65,6 +67,8 @@ export interface TabOwner {
   adopt(options: BrowserWindowConstructorOptions, how: Opening): WebContents;
   /** A page is there, though perhaps not all of it. */
   arrived(tab: Tab): void;
+  /** The person pressed a button or a key in the page. */
+  touched(tab: Tab): void;
   showStatus(tab: Tab, url: string): void;
   setPageFullScreen(tab: Tab, on: boolean): void;
   pressed(input: Electron.Input): boolean;
@@ -85,9 +89,12 @@ export interface ArrivedPage {
   readonly mayStore: boolean;
 }
 
+/** `gone`: the page left, or the tab closed, before the person answered. */
+type Settled = RequestAnswer | { readonly kind: 'gone' };
+
 interface PendingRequest {
   readonly shown: PageRequest;
-  settle(answer: RequestAnswer): void;
+  settle(answer: Settled): void;
 }
 
 export class Tab {
@@ -215,7 +222,7 @@ export class Tab {
       audible: contents?.isCurrentlyAudible() ?? false,
       muted: contents?.isAudioMuted() ?? false,
       pinned: this.pinned,
-      bookmarked: this.owner.space.store?.isBookmarked(url) ?? false,
+      remembered: this.owner.space.store?.isBookmarked(url) ?? false,
       zoom: contents?.getZoomFactor() ?? 1,
     };
   }
@@ -356,11 +363,11 @@ export class Tab {
 
   // Asking the person
 
-  #ask(shown: PageRequest, answered: (answer: RequestAnswer) => void): void {
+  #ask(shown: PageRequest, answered: (answer: Settled) => void): void {
     // An event of Electron's may be what ends a question, so never answer from inside one.
-    const settle = (answer: RequestAnswer) => void setImmediate(answered, answer);
+    const settle = (answer: Settled) => void setImmediate(answered, answer);
     // A page that keeps asking does not get to fill the window.
-    if (this.#requests.length >= MOST_REQUESTS) settle({ kind: 'dismiss' });
+    if (this.#requests.length >= MOST_REQUESTS) settle({ kind: 'gone' });
     else {
       this.#requests.push({ shown, settle });
       this.owner.changed();
@@ -378,7 +385,7 @@ export class Tab {
   #dismissRequests(): void {
     const open = this.#requests;
     this.#requests = [];
-    for (const { settle } of open) settle({ kind: 'dismiss' });
+    for (const { settle } of open) settle({ kind: 'gone' });
   }
 
   askPermission(origin: string, permission: SitePermission): Promise<boolean> {
@@ -390,6 +397,13 @@ export class Tab {
         }
         resolve(kind === 'allow');
       });
+    });
+  }
+
+  /** Whether what the person likes on a site should go into their notebook. */
+  askLikes(origin: string): Promise<Settled['kind']> {
+    return new Promise((resolve) => {
+      this.#ask({ kind: 'likes', id: newId(), origin }, ({ kind }) => resolve(kind));
     });
   }
 
@@ -512,9 +526,9 @@ export class Tab {
     contents.on('leave-html-full-screen', () => this.owner.setPageFullScreen(this, false));
     contents.on('context-menu', (_event, params) => this.owner.showContextMenu(this, params));
     contents.on('input-event', (_event, { type }) => {
-      if (type === 'mouseDown' || type === 'rawKeyDown' || type === 'keyDown') {
-        this.#gestureAt = Date.now();
-      }
+      if (!PRESSES.has(type)) return;
+      this.#gestureAt = Date.now();
+      this.owner.touched(this);
     });
     contents.on('before-input-event', (event, input) => {
       if (this.owner.pressed(input)) event.preventDefault();

@@ -127,9 +127,11 @@ export function setApplicationMenu(run: Run): void {
       ],
     },
     {
-      label: 'Bookmarks',
+      label: 'Notebook',
       submenu: [
-        item(run, 'Bookmark this page', 'bookmark', 'CmdOrCtrl+D'),
+        item(run, 'Remember this page', 'remember', 'CmdOrCtrl+D'),
+        LINE,
+        item(run, 'Show notebook', 'notebook', 'CmdOrCtrl+Shift+K'),
         item(run, 'Show bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'),
       ],
     },
@@ -179,6 +181,7 @@ export function showMainMenu(
       : [
           shown('History', 'history', isMac ? 'Cmd+Y' : 'Ctrl+H'),
           shown('Collection', 'collection'),
+          shown('Notebook', 'notebook', 'CmdOrCtrl+Shift+K'),
           shown('Bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'),
         ]),
     shown('Downloads', 'downloads', isMac ? 'Cmd+Alt+L' : 'Ctrl+J'),

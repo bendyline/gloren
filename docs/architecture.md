@@ -47,10 +47,16 @@ page with extra rights exists that a site could try to reach.
 | `entry-rules.ts` | Whether what a rule found on a page makes sense |
 | `entry-changes.ts`, `entry-table.ts` | Which entries are new, gone or changed, and all of them in the database |
 | `copy-window.ts` | Shows an old version |
+| `page-memory.ts`, `like-keeper.ts`, `picked-notes.ts` | What goes into [the notebook](#the-notebook), and when |
+| `notebook-host.ts`, `notebook-thread.ts` | The thread of the notebook, and how the browser talks to it |
+| `notebook.ts`, `notebook-index.ts` | The folder with the notes, and the index of them |
+| `note-file.ts`, `note-content.ts`, `note-names.ts` | What a note looks like, and how a page becomes one |
+| `index-thread.ts`, `index-loop.ts`, `live-search.ts` | What both threads with an index share |
 | `assistant.ts` | Gezel, through its app kit |
 
-`src/page/reader.ts` is the only code that runs in a web page. It is built into one file, runs in the isolated world, turns
-the page into Markdown, and follows the rules for the site (`entries.ts`, and `answers.ts` for whom a post answers).
+Only what is in `src/page` runs in a web page, always in the isolated world. It is built into two files. `reader.ts` turns
+the page into Markdown and follows the rules for the site (`entries.ts`, `answers.ts` for whom a post answers, and `marks.ts`
+for what the person likes). `capture.ts` takes out what there is to read, with its pictures, when the person remembers a page.
 
 ## The profile
 
@@ -59,9 +65,10 @@ All of it is in `profiles/default` in the app's data folder. *Settings, About* s
 | | Holds | Owner |
 | --- | --- | --- |
 | `web/` | Cookies, HTTP cache, localStorage, IndexedDB, service workers | Chromium, through `session.fromPath` |
-| `gloren.sqlite` | History, bookmarks, icons, permissions, downloads, settings, open tabs | `ProfileStore` |
+| `gloren.sqlite` | History, which pages are remembered, icons, permissions, downloads, settings, open tabs | `ProfileStore` |
 | `pages/` | Versions of pages, as files, and `versions.sqlite` with the list of them and all entries | `PageArchive` |
 | `pages/search.sqlite` | [The index of their text](#the-index-of-pages). It can be deleted, and is then made again | `PageIndex` |
+| `notebook.sqlite` | The index of [the notebook](#the-notebook), whose notes are elsewhere. It can be deleted, too. | `NotebookIndex` |
 | `gezel/` | The grant from the person's Gezel, and the engine and models that run inside Gloren | Gezel's SDK |
 
 This is the split that later features build on. Everything in `gloren.sqlite` can be searched, indexed and deleted by us, and
@@ -252,6 +259,109 @@ small pieces, so a question comes in between. It starts when there is a version 
 - Chinese and Japanese have no spaces between words, so it finds only what stands between two punctuation marks.
 - Posts that only passed by while the person scrolled are not in `page.md`. `find_entries` has them.
 
+## The notebook
+
+Versions, entries and the index are what Gloren saw. The notebook is what the person cares about: posts they liked, pages they
+remembered, and what they wrote. It is theirs, so it is not in the profile but in `~/.gloren/notebook` (or in `$GLOREN_HOME`),
+or wherever they move it, such as a folder that a service syncs. Deleting the history leaves it alone.
+
+```text
+notebook/
+  README.md                                     what this folder is, for people and for models
+  posts/x.com/2026-12-26 foobar (2118719281038770389).md
+  pages/lamps.example/How to choose a lamp (a1b2c3d4).md
+  notes/Shopping.md
+  pictures/<hash>.jpg                           each picture once
+```
+
+There is nothing in it but Markdown and pictures: no index, no settings, no versions of pages.
+
+**A note** begins with a few fields and has two parts:
+
+```markdown
+---
+id: lamps.example/page/a1b2c3d4
+kind: page
+source: "https://lamps.example/guide"
+title: How to choose a lamp
+remembered: "2026-12-27T10:12:00Z"
+tags:
+  - lamps
+---
+
+# How to choose a lamp
+
+Try this one for the hallway.
+
+<!-- gloren: from here on, others wrote this -->
+
+## Saved from [lamps.example](https://lamps.example/guide)
+
+A lamp should be no brighter than the room needs, and easy to turn off.
+```
+
+- **What is after the comment, strangers wrote**, for Gloren and for a model. Nothing that a page says can stand before it, except
+  single values such as its title, on one line and escaped. The person's words never go through a page.
+- **The `id` says which note it is**, not the name or the place of the file. So the person can rename, move and sort the files. Any
+  other Markdown file in the folder is a note as well.
+- **The saved part is written once.** Later, Gloren only changes fields and the person's part, as edits of the text. All else in
+  the file stays as it was.
+- **There are no counters in it**, such as likes. Two computers that save the same post write the same file.
+
+### What goes in
+
+**A remembered page.** The star, Ctrl+D and the menus take what there is to read, without what nobody can see: with
+[Readability](https://github.com/mozilla/readability) when it is an article, otherwise all of its main part. squisq turns that
+into Markdown. The pictures come out of Chromium's copy of the page, so nothing is asked from the network again. On the page of
+a single post, the post is saved.
+
+Only the link is saved where a site asks browsers not to store its pages, and where a page asks for a password or a card. A bank
+should not end up in a shared folder because of a click on a star. The person can still say "Save its text, too".
+
+**A Like.** The [data of a site](../packages/site-data/README.md) says how a post looks that the person liked. When they press
+something in the page, `marks.ts` notes which posts are liked, and `LikeKeeper` asks a moment later which are new. That the person
+pressed something, it hears from Electron and not from the page. So neither old Likes nor clicks by a script count. The first
+Like on a site brings a question, and the answer holds for the site until they take it back in the settings.
+
+When a Like is taken back, the note stays and says so.
+
+**Bookmarks** are the remembered pages. `gloren.sqlite` has a list of them, for the star and the suggestions cannot wait for a
+thread. It follows the notebook: a page leaves it only when its note was there and is gone, and the whole folder could be read.
+
+Private windows and pop-ups have no notebook.
+
+### A folder that others change, too
+
+- **Gloren looks before it writes.** Each write is a new file that takes the place of the old one, and only if that is still what
+  was read. When the person's text was changed elsewhere meanwhile, the page shows both and asks.
+- **A folder that is missing is not an empty one.** Its drive may not be connected. Then nothing is forgotten, no new notebook
+  begins, and what the person likes waits until the folder is back.
+- **Two files with one `id`**, as a sync service makes them when two computers change one, are one note that names the others.
+- **Nothing is deleted.** What goes, goes to the recycle bin of the system.
+- **Moving** copies, compares and switches. Only then does the old folder go to the recycle bin. When there is a notebook in the
+  new place, both become one, and no file is overwritten.
+
+The system says when something in the folder changed, and Gloren also looks when it starts and when its window comes to the front.
+
+| Measured with 5,000 notes, 30% of them pages | |
+| --- | --- |
+| Reading them all for the first time | 7 s, in the thread |
+| Looking for changes at a later start | 0.06 s |
+| A search | up to 0.14 s |
+| How long a page stands still while it is saved | up to 0.07 s for the pages that were tried, such as a long article on Wikipedia |
+
+### Showing a note
+
+`gloren://notebook` is a page of the interface, and what strangers wrote is in it. So the interface keeps its strict policy
+there: HTML in a note is left out, pictures come from main as `data:`, and a picture that is still on a site is a link. Links
+open in a tab. squisq reads and draws the Markdown, and is only loaded when a note is open.
+
+**What it cannot do**
+
+- A long post is saved as far as the site shows it. On X, that is up to "Show more", unless the post has been opened.
+- A film is a link, and mostly its picture, too, because Chromium's copy of a page does not have that.
+- Old Likes are not in it. They only come in when the person likes something.
+
 ## The toolbox and AI
 
 The toolbox shows facts about the page and its site, read from the isolated world while it is open, and has a button for every
@@ -276,11 +386,12 @@ first question.
 
 ### What the model can ask for
 
-It has four tools (`ai-tools.ts` in `packages/react`). They run only during a question, and all of them only read.
+It has five tools (`ai-tools.ts` in `packages/react`). They run only during a question, and all of them only read.
 
 | Tool | Returns | Needs |
 | --- | --- | --- |
 | `read_page` | The page in the active tab: its [entries](#entries) as they are now, and its text, part by part | A question |
+| `search_notebook` | Notes from [the notebook](#the-notebook) that fit some words best, or the latest, by kind, tag, site and time. What the person wrote is apart from what others did. | A yes |
 | `search_pages` | The kept pages that fit some words best, with the text around them and when it was there | A yes |
 | `find_entries` | Posts, jobs and links from all pages that are kept, by words, author, whom they answer, page, kind and date | A yes |
 | `page_changes` | What was new, gone or changed on kept pages, and when | A yes |
@@ -300,10 +411,11 @@ and say how many there are in all and how to get to the rest. They also say what
 orders, and does not remove it. What limits the damage is that no tool can act, and that the chat shows answers as plain text.
 So a page cannot get the model to send anything through a link or a picture.
 
-**Two yeses.** To look through what was browsed, the person has to allow it once for AI, and once more for models that do not run
-on this computer. Both are off at first. When the model wanted to look and may not, there is a button for it under the answer.
-Settings has both as well, and takes them back. A yes counts only for what its question said: when AI may look through more
-than that, the question changes, and `QUESTION` in `ai-access.ts` goes up by one, so that it is asked again.
+**Two yeses.** To look through the notebook and what was browsed, the person has to allow it once for AI, and once more for
+models that do not run on this computer. Both are off at first. When the model wanted to look and may not, there is a button
+for it under the answer. Settings has both as well, and takes them back. A yes counts only for what its question said: when
+AI may look through more than that, the question changes, and `QUESTION` in `ai-access.ts` goes up by one, so that it is
+asked again.
 
 `AiGate` in the main process holds to that, and does not take the interface's word for it:
 

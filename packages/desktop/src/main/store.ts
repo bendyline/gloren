@@ -7,6 +7,7 @@ import {
   type Download,
   type HistoryEntry,
   type KeepRule,
+  type LikesRule,
   SITE_PERMISSIONS,
   SITE_RULES,
   type Settings,
@@ -16,7 +17,10 @@ import {
   type SiteRule,
   type Suggestion,
   isWebUrl,
+  pageAddress,
 } from '@bendyline/gloren';
+import { pageNoteId } from './note-names.ts';
+import type { RememberedPage } from './notebook-index.ts';
 
 /** Each entry brings the database one version further. Never change one that shipped; add another. */
 const MIGRATIONS = [
@@ -46,6 +50,10 @@ const MIGRATIONS = [
   'CREATE TABLE keep_rules (origin TEXT PRIMARY KEY, rule TEXT NOT NULL) STRICT;',
   // Sites that Gloren may check with the person's sign-in.
   'CREATE TABLE signed_in_checks (origin TEXT PRIMARY KEY) STRICT;',
+  // A bookmark is a page in the notebook now, and this is the id of its note. Without one, it still
+  // needs a note. And whether what the person likes on a site goes there, too.
+  `ALTER TABLE bookmarks ADD COLUMN note TEXT;
+   CREATE TABLE likes_rules (origin TEXT PRIMARY KEY, rule TEXT NOT NULL) STRICT;`,
 ];
 
 const PAGE_SIZE = 100;
@@ -201,10 +209,16 @@ export class ProfileStore {
 
   // Bookmarks
 
+  /** Whether the person remembered a page, by whichever way they came to it. */
   isBookmarked(url: string): boolean {
-    return this.#one('SELECT 1 FROM bookmarks WHERE url = ?', url) !== undefined;
+    const [address, note] = [pageAddress(url), pageNoteId(url)];
+    return (
+      this.#one('SELECT 1 FROM bookmarks WHERE url IN (?, ?) OR note = ?', url, address, note) !==
+      undefined
+    );
   }
 
+  /** From here until its note is there, which takes a moment. */
   addBookmark(url: string, title: string): void {
     this.#run(
       `INSERT OR IGNORE INTO bookmarks (url, title, icon_url, created_at)
@@ -213,15 +227,55 @@ export class ProfileStore {
     );
   }
 
+  /** The note is gone, or never came. */
   removeBookmark(url: string): void {
-    this.#run('DELETE FROM bookmarks WHERE url = ?', url);
+    this.#run('DELETE FROM bookmarks WHERE url = ? OR note = ?', url, pageNoteId(url));
   }
 
-  getBookmarks(): Bookmark[] {
+  /**
+   * Make the bookmarks the pages that are in the notebook. What is not there only goes when it was
+   * there before, and when the whole notebook could be read. Returns whether anything changed.
+   */
+  mirrorBookmarks(pages: readonly RememberedPage[], isComplete: boolean): boolean {
+    const known = new Map(
+      this.#all('SELECT * FROM bookmarks').map((row) => [String(row.url), row] as const),
+    );
+    const isSame = ({ url, title, id, at }: RememberedPage) => {
+      const row = known.get(url);
+      return row?.note === id && row.title === title && Number(row.created_at) === at;
+    };
+    const others = pages.filter((page) => !isSame(page));
+    const wanted = new Set(pages.map(({ url }) => url));
+    const gone = [...known.values()].filter(
+      ({ url, note }) => isComplete && note !== null && !wanted.has(String(url)),
+    );
+    if (others.length + gone.length === 0) return false;
+    this.#db.exec('BEGIN');
+    for (const { url, title, id, at } of others) {
+      this.#run(
+        `INSERT INTO bookmarks (url, title, icon_url, created_at, note)
+         VALUES (?, ?, (SELECT icon_url FROM pages WHERE url = ?), ?, ?)
+         ON CONFLICT (url) DO UPDATE SET
+           title = excluded.title, created_at = excluded.created_at, note = excluded.note`,
+        ...[url, title, url, at, id],
+      );
+    }
+    for (const { url } of gone) this.#run('DELETE FROM bookmarks WHERE url = ?', String(url));
+    this.#db.exec('COMMIT');
+    return true;
+  }
+
+  /** Bookmarks without a note. */
+  getLooseBookmarks(): Bookmark[] {
+    return this.getBookmarks('b.note IS NULL');
+  }
+
+  getBookmarks(where: '1' | 'b.note IS NULL' = '1'): Bookmark[] {
     return this.#all(
       `SELECT b.*, i.data AS icon FROM bookmarks b LEFT JOIN icons i ON i.url = b.icon_url
-       ORDER BY b.created_at DESC`,
+       WHERE ${where} ORDER BY b.created_at DESC`,
     ).map((row) => ({
+      note: String(row.note ?? pageNoteId(String(row.url)) ?? ''),
       url: String(row.url),
       title: String(row.title),
       icon: textOrNull(row.icon),
@@ -279,9 +333,20 @@ export class ProfileStore {
     else this.#run('DELETE FROM signed_in_checks WHERE origin = ?', origin);
   }
 
+  /** Whether what the person likes on a site goes into their notebook. Null until they decide. */
+  getLikesRule(origin: string): LikesRule | null {
+    const rule = this.#one('SELECT rule FROM likes_rules WHERE origin = ?', origin)?.rule;
+    return rule === 'likes' || rule === 'no-likes' ? rule : null;
+  }
+
+  setLikesRule(origin: string, rule: LikesRule | null): void {
+    if (rule) this.#run('INSERT OR REPLACE INTO likes_rules VALUES (?, ?)', origin, rule);
+    else this.#run('DELETE FROM likes_rules WHERE origin = ?', origin);
+  }
+
   getSiteRules(): SiteRule[] {
     return this.#all(
-      `SELECT origin, rule FROM keep_rules
+      `SELECT origin, rule FROM keep_rules UNION ALL SELECT origin, rule FROM likes_rules
        UNION ALL SELECT origin, 'signed-in' FROM signed_in_checks ORDER BY origin, rule`,
     ).flatMap((row) => {
       const rule = SITE_RULES.find((known) => known === row.rule);
@@ -335,7 +400,9 @@ export class ProfileStore {
     const table = { history: 'pages', downloads: 'downloads', permissions: 'decisions' }[what];
     this.#db.exec(`DELETE FROM ${table}`);
     if (what === 'permissions') {
-      this.#db.exec('DELETE FROM keep_rules; DELETE FROM signed_in_checks;');
+      this.#db.exec(
+        'DELETE FROM keep_rules; DELETE FROM signed_in_checks; DELETE FROM likes_rules;',
+      );
     }
     if (what === 'history') this.#dropUnusedIcons();
     // Otherwise the deleted rows stay readable in the file.

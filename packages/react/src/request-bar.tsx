@@ -73,9 +73,13 @@ export function RequestBar({ host, tab }: { host: GlorenHost; tab: TabState }) {
     permission: ['Allow', 'Block'],
     popup: ['Allow', 'Always block'],
     external: ['Open', 'Do not open'],
+    likes: ['Keep them', 'Not on this site'],
   }[request.kind] as [string, string];
   return (
-    <section className="gl-bar gl-request" aria-label="Question from this page">
+    <section
+      className="gl-bar gl-request"
+      aria-label={request.kind === 'likes' ? 'Question from Gloren' : 'Question from this page'}
+    >
       <Question request={request} />
       <button type="button" className="gl-button" data-main onClick={() => answer('allow')}>
         {yes}
@@ -99,6 +103,14 @@ function Question({ request }: { request: Exclude<PageRequest, { kind: 'sign-in'
   }
   if (request.kind === 'popup') {
     return <p>{site} tried to open a window by itself. Gloren stopped it.</p>;
+  }
+  if (request.kind === 'likes') {
+    return (
+      <p>
+        Keep what you like on {site} in your notebook? Gloren then saves each post there, with its
+        pictures.
+      </p>
+    );
   }
   return (
     <p>

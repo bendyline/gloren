@@ -1,9 +1,12 @@
 import { type EntryRule, type Place, takeFrom } from '@bendyline/gloren';
 import { type Answer, type Memory, findAnswers, newMemory } from './answers.ts';
-import { childrenOf, isShown } from './dom.ts';
+import { type PictureName, childrenOf, isShown, nameOf } from './dom.ts';
 
 const MOST_ENTRIES = 1_000;
 const LONGEST_VALUE = 4_000;
+/** For the notebook, which keeps all of what a post says. */
+const LONGEST_PICKED = 40_000;
+const MOST_PICTURES = 20;
 /** A page should not feel that it is read. */
 const LONGEST_MS = 500;
 const GATHER_MS = 400;
@@ -59,6 +62,63 @@ export function readEntries(rule: EntryRule, memory = memoryOf(rule)): EntriesRe
   return { url: location.href, items, nameless, more, entries: [...entries.values()] };
 }
 
+/** A picture of an entry, or of a film in it. */
+export interface PictureRead extends PictureName {
+  readonly alt: string;
+}
+
+export interface PickedEntry extends EntryRead {
+  readonly pictures: readonly PictureRead[];
+}
+
+/** Some entries, with their whole text and their pictures. */
+export function pickEntries(rule: EntryRule, ids: ReadonlySet<string>): PickedEntry[] {
+  return readEntries(rule)
+    .entries.filter(({ id }) => ids.has(id))
+    .map((entry) => {
+      const item = elementOf(rule, entry.id);
+      const { text: places } = rule.fields;
+      const text = item && places && firstValue(places, item, rule.item, LONGEST_PICKED);
+      return {
+        ...entry,
+        fields: text ? { ...entry.fields, text } : entry.fields,
+        pictures: item && rule.pictures ? picturesIn(item, rule.pictures, rule.item) : [],
+      };
+    });
+}
+
+/** The entry that this page is about, if it is about a single one. */
+export function pickPageEntry(rule: EntryRule): PickedEntry | null {
+  const id = rule.answers?.page ? readPlace(rule.answers.page.id) : null;
+  return (id && pickEntries(rule, new Set([id]))[0]) || null;
+}
+
+function picturesIn(item: Element, pictures: string, items: string): PictureRead[] {
+  const found = new Map<string, PictureRead>();
+  for (const element of ownIn(item, pictures, items)) {
+    if (found.size >= MOST_PICTURES) break;
+    if (element instanceof HTMLImageElement) {
+      const name = nameOf(element);
+      if (name.url) found.set(name.url, { ...name, alt: element.alt.slice(0, 2_000) });
+    } else if (element instanceof HTMLVideoElement && element.poster) {
+      const { poster: url, ariaLabel } = element;
+      found.set(url, { url, savedAs: url, alt: (ariaLabel ?? '').slice(0, 2_000) });
+    }
+  }
+  return [...found.values()];
+}
+
+/** What fits in an entry, but not in another one that is in it. */
+export const ownIn = (item: Element, selector: string, items: string): Element[] =>
+  all(item, selector).filter((element) => element.closest(items) === item);
+
+/** All entries on the page, each with its id. */
+export const itemsOf = (rule: EntryRule): [id: string, item: Element][] =>
+  all(document, rule.item).flatMap((item) => {
+    const id = firstValue(rule.id, item, rule.item);
+    return id ? [[id, item] as [string, Element]] : [];
+  });
+
 /** What each entry answers, if the rule says how to tell. */
 function answersOf(
   { answers, id, fields, item: selector }: EntryRule,
@@ -85,9 +145,7 @@ function answersOf(
 
 /** Where an entry is on the page. A page can have it twice, and show only one of them. */
 export function elementOf(rule: EntryRule, id: string): Element | null {
-  const items = all(document, rule.item).filter(
-    (item) => firstValue(rule.id, item, rule.item) === id,
-  );
+  const items = itemsOf(rule).flatMap(([known, item]) => (known === id ? [item] : []));
   return items.find(isShown) ?? items[0] ?? null;
 }
 
@@ -105,17 +163,22 @@ function all(root: ParentNode, selector: string): Element[] {
 }
 
 /** `items` is what all entries fit. Null when `item` is not one of them. */
-function firstValue(places: readonly Place[], item: Element, items: string | null): string | null {
+function firstValue(
+  places: readonly Place[],
+  item: Element,
+  items: string | null,
+  longest = LONGEST_VALUE,
+): string | null {
   for (const place of places) {
-    const value = valueAt(typeof place === 'string' ? { at: place } : place, item, items);
-    if (value) return value.slice(0, LONGEST_VALUE);
+    const value = valueAt(typeof place === 'string' ? { at: place } : place, item, items, longest);
+    if (value) return value.slice(0, longest);
   }
   return null;
 }
 
 type Look = Exclude<Place, string>;
 
-function valueAt(place: Look, item: Element, items: string | null): string | null {
+function valueAt(place: Look, item: Element, items: string | null, longest: number): string | null {
   const { from = 'item', around, at } = place;
   let root: Element | Document | null =
     from === 'page' ? document : from === 'next' ? item.nextElementSibling : item;
@@ -128,7 +191,7 @@ function valueAt(place: Look, item: Element, items: string | null): string | nul
   // Only where a value has to look a certain way, one that does not is passed over.
   const isChoosy = place.starts || place.path || place.parameter;
   for (const element of isChoosy ? found : found.slice(0, 1)) {
-    const value = valueIn(element, place);
+    const value = valueIn(element, place, longest);
     if (value) return value;
   }
   return null;
@@ -137,8 +200,9 @@ function valueAt(place: Look, item: Element, items: string | null): string | nul
 function valueIn(
   element: Element,
   { without, attribute, starts, path, parameter, snowflake, zone }: Look,
+  longest: number,
 ): string | null {
-  let value = attribute ? element.getAttribute(attribute) : textOf(element, without);
+  let value = attribute ? element.getAttribute(attribute) : textOf(element, without, longest);
   if (value && (attribute === 'href' || attribute === 'src')) value = absolute(value);
   if (value && starts) value = value.startsWith(starts) ? value.slice(starts.length) : null;
   if (value && (path || parameter)) {
@@ -165,7 +229,7 @@ function timeIn(value: string, since: number): string | null {
 const SKIPPED = /^(?:script|style|template|noscript|svg|input|textarea|select)$/i;
 
 /** What a visitor reads there, with its lines, and with the pictures that stand for a letter. */
-function textOf(element: Element, without: string | undefined): string {
+function textOf(element: Element, without: string | undefined, longest: number): string {
   const left = new Set(without ? all(element, without) : []);
   let text = '';
   const add = (parent: Element) => {
@@ -173,7 +237,7 @@ function textOf(element: Element, without: string | undefined): string {
     const isBlock = !/^(?:inline|contents)/.test(style.display);
     if (isBlock) text += '\n';
     for (const child of childrenOf(parent)) {
-      if (text.length > LONGEST_VALUE) return;
+      if (text.length > longest) return;
       if (child instanceof Text) {
         const keepsLines = /^(?:pre|break)/.test(style.whiteSpace);
         text += keepsLines ? child.data : child.data.replace(/\s+/g, ' ');

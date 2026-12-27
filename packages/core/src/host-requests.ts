@@ -11,19 +11,24 @@ import {
   SITE_RULES,
   SettingsSchema,
 } from './model.ts';
+import { NOTE_KINDS } from './notebook.ts';
 
 const Id = z.string().min(1).max(64);
 const Address = z.string().min(1).max(32_768);
 const RowId = z.number().int().positive();
 const Pixel = z.number().min(0).max(20_000);
 const Time = z.number().int().min(-8.64e15).max(8.64e15);
+const Skip = z.number().int().min(0).max(10_000_000);
+/** The id of a file that Gloren did not make has its whole path in it. */
+const NoteId = z.string().min(1).max(2_000);
+const Tag = z.string().min(1).max(100);
 
 const Somebody = z.union([z.literal('me'), z.strictObject({ name: z.string().min(1).max(256) })]);
 const Changes = z.strictObject({
   page: Address.nullable(),
   since: Time.nullable(),
   until: Time.nullable(),
-  skip: z.number().int().min(0).max(10_000_000),
+  skip: Skip,
 });
 
 const Answer = z.discriminatedUnion('kind', [
@@ -64,8 +69,6 @@ export const HOST_REQUESTS = {
   showMainMenu: z.tuple([Pixel, Pixel, Pixel]),
   showSiteMenu: z.tuple([Pixel, Pixel]),
   showTabMenu: z.tuple([Id, Pixel, Pixel]),
-  toggleBookmark: z.tuple([]),
-  removeBookmark: z.tuple([Address]),
   getBookmarks: z.tuple([]),
   getHistory: z.tuple([z.string().max(1024), z.number().int().nullable()]),
   removeHistory: z.tuple([Address]),
@@ -107,6 +110,33 @@ export const HOST_REQUESTS = {
   forgetAccount: z.tuple([z.string().min(1).max(253), z.string().min(1).max(256)]),
   getEntryPicture: z.tuple([RowId, RowId.nullable(), z.enum(PICTURE_SIZES)]),
   showVersionsFolder: z.tuple([]),
+  getNotebook: z.tuple([]),
+  findNotes: z.tuple([
+    z.strictObject({
+      search: z.string().max(1024),
+      kind: z.enum(NOTE_KINDS).nullable(),
+      tag: Tag.nullable(),
+      site: z.string().min(1).max(253).nullable(),
+      skip: Skip,
+    }),
+  ]),
+  getNote: z.tuple([NoteId]),
+  getPageNote: z.tuple([]),
+  savePageText: z.tuple([]),
+  addNote: z.tuple([]),
+  changeNote: z.tuple([
+    NoteId,
+    z.string().min(1).max(100),
+    z.strictObject({
+      title: z.string().max(500).optional(),
+      ownText: z.string().max(2_000_000).optional(),
+      tags: z.array(Tag).max(100).optional(),
+    }),
+  ]),
+  removeNote: z.tuple([NoteId]),
+  getNotePicture: z.tuple([NoteId, z.string().min(1).max(2048)]),
+  showNoteFile: z.tuple([NoteId.nullable()]),
+  moveNotebook: z.tuple([]),
   readPage: z.tuple([z.number().int().min(0).max(50_000_000), z.number().int().min(1).max(80_000)]),
   getAiAccess: z.tuple([]),
   allowAi: z.tuple([z.enum(AI_ACCESS), z.boolean()]),
@@ -121,4 +151,11 @@ export const HOST_REQUESTS = {
   ]),
   findChangesForAi: z.tuple([Changes]),
   searchPagesForAi: z.tuple([Changes.extend({ words: z.string().min(1).max(1024) })]),
+  searchNotebookForAi: z.tuple([
+    Changes.extend({
+      words: z.string().max(1024),
+      kind: z.enum(NOTE_KINDS).nullable(),
+      tag: Tag.nullable(),
+    }),
+  ]),
 } satisfies Record<HostMethod, z.ZodType>;

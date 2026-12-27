@@ -47,6 +47,8 @@ export interface WindowApp {
   tabsChanged(): void;
   /** The person sees this page now. */
   pageShown(tab: Tab): void;
+  /** They pressed a button or a key in it. */
+  pageTouched(tab: Tab): void;
   broadcast(event: HostEvent): void;
 }
 
@@ -351,6 +353,10 @@ export class GlorenWindow implements TabOwner {
   /** A page behind others was not seen yet. Nor is a pop-up a page that the person went to. */
   arrived(tab: Tab): void {
     if (tab === this.#active && tab.showsPage && this.kind === 'normal') this.#app.pageShown(tab);
+  }
+
+  touched(tab: Tab): void {
+    if (this.kind === 'normal') this.#app.pageTouched(tab);
   }
 
   /** Counted from the end when negative. */

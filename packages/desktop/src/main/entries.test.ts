@@ -17,11 +17,14 @@ import {
   type FoundEntries,
   foundAccount,
   foundEntries,
+  foundMarks,
   gatheredEntries,
+  pickedEntry,
 } from './entry-rules.ts';
 import { hashOf } from './mhtml.ts';
 import { type Look, PageArchive } from './page-archive.ts';
 import { plainLine, sayChanges } from './page-changes.ts';
+import { entryNote, titleOf } from './picked-notes.ts';
 import { loadSiteData } from './site-data.ts';
 
 const HOUR = 3_600_000;
@@ -39,6 +42,8 @@ const RULE: EntryRule = {
   id: ['a'],
   fields: {},
   answers: null,
+  marks: {},
+  pictures: null,
 };
 const read = (fields: Record<string, string>, more = {}) => ({
   url: HOME,
@@ -47,6 +52,60 @@ const read = (fields: Record<string, string>, more = {}) => ({
   more: false,
   entries: [{ id: '1', fields }],
   ...more,
+});
+
+describe('an entry for the notebook', () => {
+  const url = 'https://pics.example/1.jpg';
+  const picture = { url, savedAs: url, alt: 'A lamp' };
+  const picked = (more: object = {}) =>
+    pickedEntry(
+      {
+        id: '7',
+        fields: { text: 'x'.repeat(9_000), likes: '3', at: '2026-11-30' },
+        pictures: [picture],
+        ...more,
+      },
+      RULE,
+      NOW,
+    );
+
+  it('is checked like others, and may be longer', () => {
+    expect(picked()).toEqual({
+      id: '7',
+      fields: { text: 'x'.repeat(9_000), likes: 3, at: Date.UTC(2026, 10, 30) },
+      pictures: [picture],
+    });
+    const strange = [{ ...picture, url: 'file:///c:/x.png' }, picture];
+    expect(picked({ pictures: strange })?.pictures).toEqual([picture]);
+    expect(picked({ fields: { salary: '1' } })).toBeNull();
+    expect(picked({ id: '' })).toBeNull();
+    expect(pickedEntry(null, RULE)).toBeNull();
+  });
+
+  it('comes with what the person did to it', () => {
+    const one = { id: '7', fields: { text: 'Light' }, pictures: [] };
+    expect(foundMarks({ liked: [one, { id: 8 }], unliked: ['9'] }, RULE)).toEqual({
+      liked: [one],
+      unliked: ['9'],
+    });
+    expect(foundMarks({ liked: 'all' }, RULE)).toEqual({ liked: [], unliked: [] });
+    expect(foundMarks(undefined, RULE)).toEqual({ liked: [], unliked: [] });
+  });
+
+  it('gets a title from its first words, and an id that all computers give it', () => {
+    const said = (text: string) => titleOf({ id: '7', fields: { text }, pictures: [] });
+    expect(said('\n \nTwo  lamps\nand more')).toBe('Two lamps');
+    expect(said(`${'lamp '.repeat(20)}end`)).toBe(`${'lamp '.repeat(16).trim()}…`);
+    expect(said('x'.repeat(200))).toBe(`${'x'.repeat(80)}…`);
+    const fields = { author: 'mara', url: 'https://x.example/mara/7', at: NOW };
+    const entry = { id: '7', fields, pictures: [] };
+    expect(entryNote(entry, RULE, HOME)).toEqual({
+      ...{ id: 'x.example/post/7', kind: 'post', title: 'mara, 7' },
+      ...{ source: 'https://x.example/mara/7', author: 'mara', name: null, to: null },
+      publishedAt: NOW,
+    });
+    expect(entryNote({ ...entry, fields: { text: 'a' } }, RULE, HOME).source).toBe(HOME);
+  });
 });
 
 describe('what a page says about an entry', () => {

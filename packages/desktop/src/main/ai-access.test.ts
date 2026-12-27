@@ -98,10 +98,13 @@ describe('what AI may look up', () => {
   });
 
   it('counts no yes to a question that spoke of less', () => {
-    facts.set('ai-access', { browsed: true, cloud: true });
-    answers(HERE);
-    expect(gate.access).toEqual({ browsed: false, cloud: false });
-    expect(gate.missing()).toBe('browsed');
+    // The latest before this one did not name the notebook.
+    for (const question of [undefined, 3]) {
+      facts.set('ai-access', { browsed: true, cloud: true, question });
+      answers(HERE);
+      expect(gate.access).toEqual({ browsed: false, cloud: false });
+      expect(gate.missing()).toBe('browsed');
+    }
     // Nor does the old one for models elsewhere come back with the new one.
     gate.allow('browsed', true);
     expect(gate.access).toEqual({ browsed: true, cloud: false });

@@ -69,6 +69,8 @@ showing which lines changed.
 | `id` | What tells an entry from all others of its kind on the site, for ever |
 | `fields` | Where each field is |
 | `answers` | How to tell what a post answers, [see below](#what-an-entry-answers). May be missing. |
+| `marks` | What the person did to an entry, [see below](#what-goes-into-the-notebook). May be missing. |
+| `pictures` | A selector for the pictures and films that belong to what an entry says. May be missing. |
 
 ### Lists
 
@@ -131,6 +133,21 @@ those who are not.
 
 The first that says something counts, in this order. A post inside another one answers that in any case. What is answered can be
 an entry of another kind, such as the link that comments are about, if both have their `id` from the same numbers.
+
+### What goes into the notebook
+
+A post that the person likes can go into their notebook, if the rule says how to see that:
+
+```json
+"marks": { "liked": "button.like[aria-pressed='true']" },
+"pictures": "img.photo, video.film"
+```
+
+- `liked` is a selector for something in the item that is only there while the person who is signed in likes it. `liked` is the
+  only mark so far.
+- Gloren only counts what changes right after the person pressed something, and asks once for the site.
+- `pictures` leaves out the face of the author, pictures that stand for a letter, and those of a quoted post.
+- `pnpm rules` cannot try `marks`, because a stranger likes nothing. Try them in Gloren while signed in.
 
 ### Rules that last
 

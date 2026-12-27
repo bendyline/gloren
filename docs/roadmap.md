@@ -44,6 +44,18 @@ order:
 - **Less noise** on sites without a rule. A page that shows a counter changes at every check. The person could choose the part
   that matters.
 
+**The notebook.** Gloren keeps [what the person likes and remembers](architecture.md#the-notebook), and they can write about it.
+Next, in order:
+
+- **Highlights.** Mark a sentence in a saved page, or on the page itself, with a remark. In the file, they are quotes in the
+  person's part. This waits for the squisq release after 2.15.2: `readQuotes` and `addQuote` for the file, `selectedQuote` and
+  `useQuoteHighlights` for the page of the notebook.
+- **AI that sorts.** It would suggest tags, links between notes and short summaries. "AI reads and does not act" is a
+  [rule that never bends](../AGENTS.md), so nothing is written before a yes. Notes that it adds by itself need another rule first.
+- **Old Likes**, taken from the person's own list on the site while they look at it. Upvotes on Hacker News.
+- **Search by meaning**, as for pages. The notebook is small enough to begin with it there.
+- **An editor** that shows headings and lists while one writes. squisq's needs rights that the interface does not have.
+
 **Helping with a site.** On X, for example, suggesting replies that fit the conversation and how the person writes. The rules
 find the posts, and which of them are the person's; the text box needs a rule, too. Gloren should fill in a draft and leave
 the sending to the person. That is also safer with the terms of many sites, which forbid automation.

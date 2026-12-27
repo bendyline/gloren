@@ -96,8 +96,9 @@ test('finds text in the page', async () => {
 });
 
 test('keeps bookmarks and history, and suggests from them', async () => {
-  await button('Bookmark this page').click();
-  await expect(button('Remove bookmark')).toBeVisible();
+  await button('Remember this page').click();
+  await expect(button('In your notebook')).toBeVisible();
+  await expect(gloren.ui.getByRole('region', { name: 'In your notebook' })).toBeVisible();
 
   const address = gloren.ui.getByRole('combobox', { name: 'Address and search' });
   await address.click();

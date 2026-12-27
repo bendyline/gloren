@@ -110,7 +110,7 @@ it('says under the textbox who answers, or what is still to do', () => {
     /^Qwen does not run on this computer\. .* are sent to the company that runs it\.$/,
   );
   expect(whoAnswers({ ...ready, model: { ...model, local: false } }, true)).toMatch(
-    /and so is what it looks up in what you browsed\.$/,
+    /and so is what it looks up in your notebook and in what you browsed\.$/,
   );
 });
 

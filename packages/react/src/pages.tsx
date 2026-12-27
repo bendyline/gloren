@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AiAccessChecks } from './ai-access.tsx';
 import { CollectionPage } from './collection.tsx';
 import { SiteIcon } from './icons.tsx';
+import { NotebookPage, NotebookSettings } from './notebook.tsx';
 import { PageLink } from './page-link.tsx';
 import { wishOf } from './request-bar.tsx';
 import { byDay, sizeOf, timeOf } from './text.ts';
@@ -30,6 +31,8 @@ export function InternalPageView({
   kind,
   asked,
   onAsked,
+  note,
+  onNote,
 }: {
   page: InternalPage;
   host: GlorenHost;
@@ -37,6 +40,9 @@ export function InternalPageView({
   /** What to show of the collection. */
   asked: string;
   onAsked: () => void;
+  /** Which note to show of the notebook. */
+  note: string | null;
+  onNote: () => void;
 }) {
   switch (page) {
     case 'newtab':
@@ -45,6 +51,8 @@ export function InternalPageView({
       return <HistoryPage host={host} />;
     case 'collection':
       return <CollectionPage host={host} asked={asked} onAsked={onAsked} />;
+    case 'notebook':
+      return <NotebookPage host={host} asked={note} onAsked={onNote} />;
     case 'bookmarks':
       return <BookmarksPage host={host} />;
     case 'downloads':
@@ -202,10 +210,13 @@ function BookmarksPage({ host }: { host: GlorenHost }) {
     <div className="gl-sheet">
       <h1>Bookmarks</h1>
       {bookmarks.length === 0 && (
-        <p className="gl-quiet">Click the star in the address bar to keep a page here.</p>
+        <p className="gl-quiet">
+          Click the star in the address bar to remember a page. It is here then, and in your
+          notebook with its text.
+        </p>
       )}
       <ul className="gl-list">
-        {bookmarks.map(({ url, title, icon }) => (
+        {bookmarks.map(({ note, url, title, icon }) => (
           <li key={url} className="gl-row">
             <SiteIcon icon={icon} />
             <PageLink host={host} url={url} className="gl-row-link">
@@ -215,7 +226,7 @@ function BookmarksPage({ host }: { host: GlorenHost }) {
             <button
               type="button"
               className="gl-text-button"
-              onClick={() => host.removeBookmark(url)}
+              onClick={() => host.removeNote(note).catch(() => {})}
             >
               Remove
             </button>
@@ -357,6 +368,7 @@ function SettingsPage({ host }: { host: GlorenHost }) {
           Open the tabs of last time when Gloren starts
         </label>
       </section>
+      <NotebookSettings host={host} />
       <VersionSettings host={host} settings={settings} change={change} />
       <section>
         <h2>AI</h2>
@@ -387,6 +399,8 @@ const RULES: Readonly<Record<SiteRule['rule'], string>> = {
   always: 'Its pages are kept anyway',
   never: 'Its pages are not kept',
   'signed-in': 'Gloren checks its pages with your sign-in',
+  likes: 'What you like there goes into your notebook',
+  'no-likes': 'What you like there does not go into your notebook',
 };
 
 function SitesSection({ host }: { host: GlorenHost }) {

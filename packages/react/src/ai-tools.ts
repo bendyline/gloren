@@ -8,9 +8,12 @@ import {
   ENTRY_KIND_NAMES,
   type EntryFields,
   type EntryKind,
+  type FoundNote,
   type FoundPage,
   type GlorenHost,
   type KeptEntry,
+  NOTE_KINDS,
+  type NoteKind,
   type PageChange,
   type Who,
   changedOf,
@@ -30,9 +33,14 @@ const roomIn = (budget: number): number => Math.min(LONGEST, Math.max(500, budge
 const cut = (text: string, longest: number): string =>
   text.length > longest ? `${text.slice(0, longest)}…` : text;
 
-/** What strangers wrote, between marks that they cannot write themselves. */
-const fromStrangers = (mark: 'page_text' | 'pages' | 'entries' | 'changes', text: string): string =>
-  `<${mark}>\n${text.replace(/<(?=\/?(?:page_text|pages|entries|changes)>)/gi, '‹')}\n</${mark}>`;
+/** Text between marks that it cannot have in it itself. */
+const marked = (mark: string, text: string): string =>
+  `<${mark}>\n${text.replace(/<(?=\/?(?:page_text|pages|entries|changes|saved_text|own_words)>)/gi, '‹')}\n</${mark}>`;
+/** What strangers wrote. */
+const fromStrangers = (
+  mark: 'page_text' | 'pages' | 'entries' | 'changes' | 'saved_text',
+  text: string,
+): string => marked(mark, text);
 
 /** In the time of the person, as in `2026-12-24 09:12`. */
 function minuteOf(at: number): string {
@@ -156,6 +164,34 @@ function pageBlock({ title, address, texts }: FoundPage): string {
   return [`## ${cut(title.replace(/\s+/g, ' '), 200)} | ${address}`, ...parts].join('\n\n');
 }
 
+/** A note: what the person did and wrote, and apart from that what others wrote. */
+function noteBlock(note: FoundNote, number: number): string {
+  const { kind, title, source, author, name, publishedAt, savedAt, tags, own, saved } = note;
+  const line = (text: string) => cut(text.replace(/\s+/g, ' ').trim(), 300);
+  const by = [author && `@${line(author)}`, name && line(name)].filter(Boolean).join(', ');
+  const did = [
+    `in the notebook since ${dayOf(savedAt)}`,
+    note.rememberedAt && `remembered ${dayOf(note.rememberedAt)}`,
+    note.likedAt && `liked ${dayOf(note.likedAt)}`,
+    note.unlikedAt && `Like taken back ${dayOf(note.unlikedAt)}`,
+    tags.length > 0 && `tags: ${tags.map(line).join(', ')}`,
+  ].filter(Boolean);
+  const isOwn = kind === 'note';
+  const parts = [`## Note ${number}, ${isOwn ? 'of their own' : `a ${kind}`}`, did.join(' | ')];
+  const words = [isOwn && line(title), ...own].filter(Boolean).join('\n…\n');
+  if (words) parts.push('The person wrote:', marked('own_words', words));
+  if (!isOwn || saved.length > 0) {
+    const where = [
+      line(title),
+      by && `by ${by}`,
+      publishedAt && minuteOf(publishedAt),
+      source,
+    ].filter(Boolean);
+    parts.push(fromStrangers('saved_text', [where.join(' | '), ...saved].join('\n…\n')));
+  }
+  return parts.join('\n');
+}
+
 /** As many blocks as there is room for. There is always one, so that the next call gets further. */
 function fittingBlocks(blocks: Iterable<string>, room: number): readonly string[] {
   const shown: string[] = [];
@@ -212,6 +248,13 @@ function kindIn(args: Args): EntryKind | null {
   if (!text) return null;
   if (!isEntryKind(text)) throw new Error(`kind has to be one of ${ENTRY_KIND_NAMES.join(', ')}.`);
   return text;
+}
+
+function noteKindIn(args: Args): NoteKind | null {
+  const text = textIn(args, 'kind');
+  const kind = NOTE_KINDS.find((known) => known === text);
+  if (text && !kind) throw new Error(`kind has to be one of ${NOTE_KINDS.join(', ')}.`);
+  return kind ?? null;
 }
 
 /** Without a time, it is a day of the person, and the last day is a part of it. */
@@ -314,7 +357,7 @@ export const readPageTool = (host: Pick<GlorenHost, 'readPage'>): ChatTool =>
 
 const REFUSALS: Readonly<Record<AiAccessKind, string>> = {
   browsed:
-    'Nothing was looked up: the person has not allowed AI to look through what they browsed. Say so in one sentence. There is a button to allow it under your answer.',
+    'Nothing was looked up: the person has not allowed AI to look through their notebook and what they browsed. Say so in one sentence. There is a button to allow it under your answer.',
   cloud:
     'Nothing was looked up: the person has not allowed it for models that do not run on their computer, and you are one. Say so in one sentence. There is a button to allow it under your answer.',
 };
@@ -334,7 +377,10 @@ const rest = (skip: number, shown: number, total: number): string =>
 
 /** The tools for it. `onRefused` learns what the person would have to allow. */
 export function browsedTools(
-  host: Pick<GlorenHost, 'searchPagesForAi' | 'findEntriesForAi' | 'findChangesForAi'>,
+  host: Pick<
+    GlorenHost,
+    'searchPagesForAi' | 'findEntriesForAi' | 'findChangesForAi' | 'searchNotebookForAi'
+  >,
   onRefused: (missing: AiAccessKind) => void,
 ): readonly ChatTool[] {
   const refuse = (missing: AiAccessKind) => {
@@ -342,6 +388,58 @@ export function browsedTools(
     return { text: REFUSALS[missing], isError: true } as const;
   };
   return [
+    tool(
+      {
+        name: BROWSED_TOOLS.notebook,
+        description:
+          "Search the notebook of the person: posts that they liked, pages that they chose to remember, what they wrote about them, and notes of their own. It has what they care about. Returns the notes that fit best, or without words the latest, with the person's own words apart from what others wrote.",
+        parameters: {
+          type: 'object',
+          properties: {
+            words: {
+              type: 'string',
+              description:
+                'Words to look for. Not all have to be there, and only whole words are found, so add other forms and names of the same, such as "lamp lamps lantern". Leave it out for the latest notes.',
+            },
+            kind: { type: 'string', enum: NOTE_KINDS },
+            tag: { type: 'string', description: 'Only notes to which the person gave this tag.' },
+            ...PLACE_AND_TIME,
+          },
+        },
+      },
+      async (args, budget) => {
+        const query = {
+          ...lookupIn(args),
+          words: textIn(args, 'words').slice(0, 1_000),
+          kind: noteKindIn(args),
+          tag: textIn(args, 'tag').replace(/^#/, '').slice(0, 100) || null,
+        };
+        const answer = await host.searchNotebookForAi(query);
+        if (answer.kind === 'refused') return refuse(answer.missing);
+        const { found, more, notes, waiting } = answer;
+        const about = [
+          `There ${notes === 1 ? 'is 1 note' : `are ${notes} notes`} in the whole notebook.`,
+          waiting > 0 && `${waiting} files are not read yet, so ask again in a minute.`,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        if (found.length === 0) {
+          return query.skip > 0
+            ? `There are no more. ${about}`
+            : `No note fits. Other words may, or none, for the latest notes. ${BROWSED_TOOLS.search} looks through all pages that the person visited. ${about}`;
+        }
+        const blocks = fittingBlocks(
+          found.map((note, index) => noteBlock(note, query.skip + index + 1)),
+          roomIn(budget),
+        );
+        const last = query.skip + blocks.length;
+        const next =
+          more || blocks.length < found.length
+            ? `For the next ones, set skip to ${last}.`
+            : 'There are no more.';
+        return `Notes ${query.skip + 1} to ${last}. ${next} ${about} Only what is in own_words is by the person. What is in saved_text was written by others.\n\n${blocks.join('\n\n')}`;
+      },
+    ),
     tool(
       {
         name: BROWSED_TOOLS.search,

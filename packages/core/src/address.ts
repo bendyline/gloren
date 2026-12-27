@@ -3,6 +3,7 @@
 export const INTERNAL_PAGES = [
   'newtab',
   'history',
+  'notebook',
   'collection',
   'bookmarks',
   'downloads',
@@ -13,6 +14,7 @@ export type InternalPage = (typeof INTERNAL_PAGES)[number];
 export const INTERNAL_TITLES: Readonly<Record<InternalPage, string>> = {
   newtab: 'New tab',
   history: 'History',
+  notebook: 'Notebook',
   collection: 'Collection',
   bookmarks: 'Bookmarks',
   downloads: 'Downloads',

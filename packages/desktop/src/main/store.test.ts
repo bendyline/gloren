@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { pageNoteId } from './note-names.ts';
 import { ProfileStore, parseSavedWindows } from './store.ts';
 
 let store: ProfileStore;
@@ -86,6 +87,42 @@ it('keeps bookmarks when history is cleared', () => {
   ]);
 });
 
+describe('bookmarks', () => {
+  const guide = 'https://lamps.example/guide';
+  const inNotebook = { url: guide, title: 'Lamps', id: 'lamps.example/page/x', at: 5 };
+
+  it('are the pages in the notebook', () => {
+    expect(store.mirrorBookmarks([inNotebook], true)).toBe(true);
+    expect(store.mirrorBookmarks([inNotebook], true)).toBe(false);
+    expect(store.getBookmarks()).toMatchObject([
+      { url: guide, title: 'Lamps', note: 'lamps.example/page/x', createdAt: 5 },
+    ]);
+    expect(store.getLooseBookmarks()).toEqual([]);
+    expect(store.mirrorBookmarks([{ ...inNotebook, title: 'Lamp guide' }], true)).toBe(true);
+    expect(store.getBookmarks()).toMatchObject([{ title: 'Lamp guide' }]);
+    // Not while a part of the notebook could not be read.
+    expect(store.mirrorBookmarks([], false)).toBe(false);
+    expect(store.mirrorBookmarks([], true)).toBe(true);
+    expect(store.getBookmarks()).toEqual([]);
+  });
+
+  it('stay without a note, until they have one', () => {
+    store.addBookmark(guide, 'Lamps');
+    expect(store.mirrorBookmarks([], true)).toBe(false);
+    expect(store.getLooseBookmarks()).toMatchObject([{ url: guide }]);
+    store.mirrorBookmarks([inNotebook], true);
+    expect(store.getLooseBookmarks()).toEqual([]);
+  });
+
+  it('are known by every way to their page', () => {
+    store.mirrorBookmarks([{ ...inNotebook, id: pageNoteId(guide) ?? '' }], true);
+    expect(store.isBookmarked(`${guide}?utm_source=x#top`)).toBe(true);
+    expect(store.isBookmarked('https://lamps.example/other')).toBe(false);
+    store.removeBookmark(`${guide}#top`);
+    expect(store.isBookmarked(guide)).toBe(false);
+  });
+});
+
 it('remembers decisions by origin, and drops settings it cannot read', () => {
   store.setDecision('https://a.example', 'camera', 'allow');
   store.setDecision('https://a.example', 'camera', 'block');
@@ -109,14 +146,22 @@ it('remembers what holds for all pages of a site, until the person takes it back
   store.setSignedInChecks(a, true);
   store.setSignedInChecks(a, true);
   store.setKeepRule(b, 'never');
+  expect(store.getLikesRule(a)).toBeNull();
+  store.setLikesRule(a, 'no-likes');
+  store.setLikesRule(b, 'likes');
+  expect(store.getLikesRule(b)).toBe('likes');
   expect([a, b, 'https://www.a.example'].map((one) => store.checksSignedIn(one))).toEqual([
     ...[true, false, false],
   ]);
   expect(store.getSiteRules()).toEqual([
     { origin: a, rule: 'always' },
+    { origin: a, rule: 'no-likes' },
     { origin: a, rule: 'signed-in' },
+    { origin: b, rule: 'likes' },
     { origin: b, rule: 'never' },
   ]);
+  store.setLikesRule(b, null);
+  expect(store.getLikesRule(b)).toBeNull();
   store.setSignedInChecks(a, false);
   expect(store.checksSignedIn(a)).toBe(false);
   expect(store.getKeepRule(a)).toBe('always');

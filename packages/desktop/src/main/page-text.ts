@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EntryRule } from '@bendyline/gloren';
 import type { WebContents } from 'electron';
+import type { PageCapture, PageFacts } from '../page/capture.ts';
 import type { PageRead } from '../page/reader.ts';
 import type { PageRules } from './entry-rules.ts';
 
@@ -64,11 +65,16 @@ export async function pageDescription(contents: WebContents): Promise<Record<str
   return typeof found === 'object' && found !== null ? (found as Record<string, unknown>) : {};
 }
 
-let reader: string | null = null;
-const readerCode = (): string => {
-  reader ??= readFileSync(join(import.meta.dirname, '..', 'page', 'reader.js'), 'utf8');
-  return reader;
-};
+const codes = new Map<string, string>();
+/** What `src/page` was built into. */
+function codeOf(name: 'reader' | 'capture'): string {
+  const known = codes.get(name);
+  if (known !== undefined) return known;
+  const code = readFileSync(join(import.meta.dirname, '..', name, `${name}.js`), 'utf8');
+  codes.set(name, code);
+  return code;
+}
+const readerCode = (): string => codeOf('reader');
 
 /** A value as code. Unlike an object literal, `JSON.parse` gives `__proto__` no meaning. */
 const literal = (value: unknown): string => `JSON.parse(${JSON.stringify(JSON.stringify(value))})`;
@@ -121,6 +127,35 @@ export function gatherEntries(contents: WebContents, rule: EntryRule): Promise<u
   const code = `globalThis.glorenReader?.gather(${literal(rule)})`;
   return soon(run(contents, code), 5_000);
 }
+
+/** The entry that a page is about, with all of its text and its pictures, unchecked. */
+export function pickPageEntry(contents: WebContents, rule: EntryRule): Promise<unknown> {
+  const code = `${readerCode()};glorenReader.pickPageEntry(${literal(rule)})`;
+  return soon(run(contents, code), 5_000);
+}
+
+/** Follow from now on what the person likes on a page. */
+export async function followMarks(contents: WebContents, rule: EntryRule): Promise<void> {
+  await soon(run(contents, `${readerCode()};glorenReader.followMarks(${literal(rule)})`), 5_000);
+}
+
+/** What the person liked since the last call, and what they took back, unchecked. */
+export const marksSince = (contents: WebContents): Promise<unknown> =>
+  soon(run(contents, 'globalThis.glorenReader?.marksSince()'), 5_000);
+
+/** What a page says about itself, for a note about it. Null when it does not answer. */
+export const pageFacts = (contents: WebContents): Promise<PageFacts | null> =>
+  soon(
+    run(contents, `${codeOf('capture')};glorenCapture.facts()`),
+    2_000,
+  ) as Promise<PageFacts | null>;
+
+/** What there is to read on a page, as HTML, and its pictures, for which it may take `longest`. */
+export const capturePage = (contents: WebContents, longest: number): Promise<PageCapture | null> =>
+  soon(
+    run(contents, `${codeOf('capture')};glorenCapture.capture(${longest})`),
+    longest + 5_000,
+  ) as Promise<PageCapture | null>;
 
 /** Leave only one entry in the window of a stored copy. Returns where it is there, unchecked. */
 export function carveEntry(contents: WebContents, rule: EntryRule, id: string): Promise<unknown> {

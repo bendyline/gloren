@@ -12,9 +12,9 @@ import type { ProfileStore } from './store.ts';
 const FACT = 'ai-access';
 /**
  * A yes counts only for what its question said. The first one did not speak of the text of pages,
- * and the second one not of the names that the person has on sites.
+ * the second one not of the names that the person has on sites, and the third not of the notebook.
  */
-const QUESTION = 3;
+const QUESTION = 4;
 
 /**
  * Keeps what the person browsed from an AI that may not see it. It asks the host of the models
@@ -69,7 +69,7 @@ export class AiGate {
       if (this.#knowing.has(conversationId) && missingAccess(this.access, isLocal)) {
         const error = {
           code: 'invalid-request',
-          message: 'This model may not see what you browsed. Begin a new chat.',
+          message: 'This model may not see your notebook or what you browsed. Begin a new chat.',
         } as const;
         handlers.onEvent({ kind: 'error', error });
         return { done: Promise.resolve({ ok: false, error }), cancel: () => {} };

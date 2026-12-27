@@ -134,10 +134,12 @@ test('compares the jobs of a page, and not its text', async () => {
   const change = section().getByText('1 new job, 1 gone, 1 changed');
   await expect(change).toBeVisible();
   await change.click();
-  const [added, gone, changed] = await section().getByRole('listitem').all();
-  await expect(added as Locator).toHaveText('DiverSeattleLightsLamps');
-  await expect(gone as Locator).toHaveText('CookSeattleLightsLamps');
-  await expect(changed as Locator).toHaveText('KeeperPlace Seattle PortlandPortlandLightsLamps');
+  // One is new, one is gone, and one changed.
+  await expect(section().getByRole('listitem')).toHaveText([
+    'DiverSeattleLightsLamps',
+    'CookSeattleLightsLamps',
+    'KeeperPlace Seattle PortlandPortlandLightsLamps',
+  ]);
   await expect(latest().getByRole('listitem')).toHaveCount(2);
   expect(files('changes.md')[0]).toContain('## Gone jobs (1)');
   const about = JSON.parse(files('entries.json')[1] ?? '');

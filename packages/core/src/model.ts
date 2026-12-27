@@ -50,6 +50,12 @@ export type PageRequest =
       readonly id: string;
       readonly origin: string | null;
       readonly url: string;
+    }
+  | {
+      /** The person liked something, and Gloren asks whether to keep that from now on. */
+      readonly kind: 'likes';
+      readonly id: string;
+      readonly origin: string;
     };
 
 /** What a site may be allowed to do, as the person sees it. */
@@ -109,7 +115,8 @@ export interface TabState {
   readonly muted: boolean;
   /** Pinned tabs come before all others. */
   readonly pinned: boolean;
-  readonly bookmarked: boolean;
+  /** Whether the person remembered this page, so that it is in their notebook. */
+  readonly remembered: boolean;
   /** 1 is 100%. */
   readonly zoom: number;
 }
@@ -141,7 +148,10 @@ export interface HistoryEntry {
   readonly visits: number;
 }
 
+/** A page that the person remembered. */
 export interface Bookmark {
+  /** The id of its note, which may still have to be written. */
+  readonly note: string;
   readonly url: string;
   readonly title: string;
   readonly icon: string | null;
@@ -251,11 +261,18 @@ export interface PageInfo {
 /** What the person wants for one site, whatever it asks for itself. */
 export type KeepRule = 'always' | 'never';
 
-/** What the person decided once about versions and checks, for all pages of a site. */
-export const SITE_RULES = [...(['always', 'never'] satisfies KeepRule[]), 'signed-in'] as const;
+/** Whether what the person likes on a site goes into their notebook. */
+export type LikesRule = 'likes' | 'no-likes';
+
+/** What the person decided once for all pages of a site. */
+export const SITE_RULES = [
+  ...(['always', 'never'] satisfies KeepRule[]),
+  'signed-in',
+  ...(['likes', 'no-likes'] satisfies LikesRule[]),
+] as const;
 export interface SiteRule {
   readonly origin: string;
-  /** Always or never kept, or checked with the person's sign-in. */
+  /** Versions always or never kept, checked with the person's sign-in, or Likes kept or not. */
   readonly rule: (typeof SITE_RULES)[number];
 }
 

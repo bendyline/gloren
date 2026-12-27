@@ -127,6 +127,24 @@ describe('the data of sites', () => {
     expect(said({ kind: 'job', fields: { title: 'a' } })).toContain('a job answers nothing');
   });
 
+  it('can say what the person did to an entry, and which pictures are a part of it', () => {
+    const [find] = JOBS.entries.finds;
+    const file = (more: object) => ({
+      ...JOBS,
+      entries: { ...JOBS.entries, finds: [{ ...find, ...more }] },
+    });
+    const ruleOf = (more: object) =>
+      entryRuleFor(readSiteData([file(more)]), 'https://jobs.lamps.example/careers');
+    expect(ruleOf({})).toMatchObject({ marks: {}, pictures: null });
+    const both = { marks: { liked: '.liked' }, pictures: 'img.photo' };
+    expect(siteFileProblems(file(both))).toEqual([]);
+    expect(ruleOf(both)).toMatchObject(both);
+    // From a newer Gloren, or a mistake.
+    const newer = { marks: { liked: '.liked', saved: '.saved' } };
+    expect(ruleOf(newer)?.marks).toEqual({ liked: '.liked' });
+    expect(siteFileProblems(file(newer)).join('\n')).toContain('unknown mark "saved"');
+  });
+
   it('is checked closely for whoever writes it', () => {
     expect(siteFileProblems(JOBS)).toEqual([]);
     expect(siteFileProblems({ format: 1, site: 'lamps.example' })).toEqual([]);

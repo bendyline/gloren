@@ -5,10 +5,11 @@
  *
  * It is built into one file, which `page-text.ts` hands to the page.
  */
-import { childrenOf, isShown } from './dom.ts';
+import { asksForSecret, childrenOf, isShown } from './dom.ts';
 
 export { carve } from './carve.ts';
-export { gather, readEntries, readPlace } from './entries.ts';
+export { gather, pickPageEntry, readEntries, readPlace } from './entries.ts';
+export { followMarks, marksSince } from './marks.ts';
 
 const LONGEST = 2_000_000;
 const LONGEST_LINK = 500;
@@ -60,7 +61,7 @@ export function read(): PageRead | null {
     title: document.title,
     declared: declared(),
     data: structuredData(),
-    secret: fields('input[type="password"], input[autocomplete^="cc-" i]').some(isShown),
+    secret: asksForSecret(),
     typed: writing || hasTyped(),
     writing,
   };
@@ -86,7 +87,7 @@ function isWriting(): boolean {
 
 // What the page says about itself
 
-function declared(): Record<string, string> {
+export function declared(): Record<string, string> {
   const found: Record<string, string> = {};
   const add = (name: string, value: string | null | undefined) => {
     const text = value?.trim();
@@ -133,7 +134,7 @@ function structuredData(): string[] {
 // Its text
 
 /** The part of a page that is there to be read, if the page marks one. */
-function mainPart(): Element | null {
+export function mainPart(): Element | null {
   const { body } = document;
   if (!body) return null;
   const whole = body.innerText.length;

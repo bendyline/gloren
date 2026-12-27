@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   type AiAccessKind,
   type AiAnswer,
@@ -7,6 +8,8 @@ import {
   HOST_REQUESTS,
   type HostMethod,
   NO_AI_ACCESS,
+  type NotebookState,
+  type NotesFound,
   type PageText,
   type Suggestion,
   type VersionChanges,
@@ -21,9 +24,12 @@ import type { EntryPictures } from './entry-pictures.ts';
 import { type RulesFor, foundEntries } from './entry-rules.ts';
 import { assertTrustedSender } from './ipc-authority.ts';
 import { showMainMenu, showSiteMenu, showTabMenu } from './menus.ts';
+import type { NotebookHost } from './notebook-host.ts';
+import { BIN, moveNotebook } from './notebook-place.ts';
 import type { PageArchive } from './page-archive.ts';
 import type { PageChecks } from './page-checks.ts';
 import { pageInfo } from './page-info.ts';
+import type { PageMemory } from './page-memory.ts';
 import type { PageSearch } from './page-search.ts';
 import { listEntries, pageText } from './page-text.ts';
 import type { Space } from './space.ts';
@@ -48,6 +54,8 @@ export interface HostContext {
   readonly keeper: VersionKeeper;
   readonly pictures: EntryPictures;
   readonly checks: PageChecks;
+  readonly notebook: NotebookHost;
+  readonly memory: PageMemory;
   readonly gate: AiGate;
   readonly rulesFor: RulesFor;
   /** Open an address in a window with the person's own sign-ins. */
@@ -57,16 +65,18 @@ export interface HostContext {
 }
 
 const NO_CHANGES: VersionChanges = { added: [], removed: [], changed: [] };
+const NO_NOTES: NotesFound = { notes: [], total: 0, tags: [], sites: [] };
+const NO_NOTEBOOK: NotebookState = { folder: '', notes: 0, waiting: 0, problem: null };
 
 /** What the person is asked before AI may do more. */
 const AI_QUESTIONS: Readonly<Record<AiAccessKind, readonly [question: string, detail: string]>> = {
   browsed: [
-    'May AI look through what you browsed?',
-    'When you ask it something, it can then search what Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you are there, and what changed. Some of it you may only have seen because you were signed in. With a model on this computer, nothing leaves it. You can take this back at any time.',
+    'May AI look through your notebook and what you browsed?',
+    'When you ask it something, it can then search your notebook, with all that you wrote in it, and what Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you are there, and what changed. Some of it you may only have seen because you were signed in. With a model on this computer, nothing leaves it. You can take this back at any time.',
   ],
   cloud: [
     'May models that do not run on this computer look through it, too?',
-    'What such a model looks up is sent to the company that runs it: text, posts, jobs, links and changes from pages you visited, and your names there, also from those you only saw because you were signed in. You can take this back at any time, but not what was sent by then.',
+    'What such a model looks up is sent to the company that runs it: notes from your notebook, with what you wrote in them, and text, posts, jobs, links and changes from pages you visited, and your names there, also from those you only saw because you were signed in. You can take this back at any time, but not what was sent by then.',
   ],
 };
 
@@ -74,6 +84,7 @@ const AI_QUESTIONS: Readonly<Record<AiAccessKind, readonly [question: string, de
 export function registerHostMethods(context: HostContext): void {
   const { store, folder, space, archive, search, keeper, pictures, checks, gate, windowOf, run } =
     context;
+  const { notebook, memory } = context;
   /** The person's own data is not for a private window. */
   const own = <T>(window: GlorenWindow, read: () => T, empty: T): T =>
     window.space.isPrivate ? empty : read();
@@ -94,6 +105,11 @@ export function registerHostMethods(context: HostContext): void {
     pictures.forget();
     await archive.forget(address);
     window.dataChanged();
+  };
+  /** What changes the notebook. */
+  const withNotebook = <T>(window: GlorenWindow, change: () => Promise<T>): Promise<T> => {
+    if (window.space.isPrivate) throw new Error('A private window has no notebook.');
+    return change();
   };
   const forAi = async <T extends object>(
     window: GlorenWindow,
@@ -182,12 +198,6 @@ export function registerHostMethods(context: HostContext): void {
       if (tab) showTabMenu(window, tab, (command) => run(command, window), x, y);
     },
 
-    toggleBookmark: (window) => run('bookmark', window),
-    removeBookmark: (window, url) => {
-      store.removeBookmark(url);
-      window.dataChanged();
-      window.changed();
-    },
     getBookmarks: (window) => own(window, () => store.getBookmarks(), []),
     getHistory: (window, search, before) => own(window, () => store.getHistory(search, before), []),
     removeHistory: (window, url) => {
@@ -309,6 +319,7 @@ export function registerHostMethods(context: HostContext): void {
     getSiteRules: (window) => own(window, () => store.getSiteRules(), []),
     forgetSiteRule: (window, origin, rule) => {
       if (rule === 'signed-in') useSignIn(origin, false);
+      else if (store.getLikesRule(origin) === rule) store.setLikesRule(origin, null);
       else if (store.getKeepRule(origin) === rule) store.setKeepRule(origin, null);
       window.dataChanged();
     },
@@ -336,6 +347,67 @@ export function registerHostMethods(context: HostContext): void {
       const problem = await shell.openPath(archive.folder);
       if (problem) throw new Error(problem);
     },
+
+    getNotebook: (window) => own(window, () => notebook.state, NO_NOTEBOOK),
+    findNotes: (window, query) =>
+      own(window, () => notebook.find(query), Promise.resolve(NO_NOTES)),
+    getNote: (window, id) => own(window, () => notebook.get(id), Promise.resolve(null)),
+    getPageNote: (window) => {
+      const tab = window.active;
+      return tab && !window.space.isPrivate ? memory.noteOf(tab) : null;
+    },
+    savePageText: (window) =>
+      withNotebook(window, async () => {
+        const page = pageOf(window);
+        if (page) await memory.saveText(page.tab);
+      }),
+    addNote: (window) =>
+      withNotebook(window, async () => {
+        const id = `note/${randomUUID()}`;
+        const note = { id, kind: 'note', title: 'New note', createdAt: Date.now() } as const;
+        return (await notebook.keep(note, null, [])).id;
+      }),
+    changeNote: (window, id, version, { title, ownText: own, tags }) =>
+      withNotebook(window, async () => {
+        const changed = await notebook.edit(id, version, { title, own, tags });
+        if (!changed) throw new Error('This note is not there any more.');
+        return changed;
+      }),
+    removeNote: (window, id) =>
+      withNotebook(window, async () => {
+        const removal = await notebook.removal(id);
+        const isSure =
+          !removal?.hasWords ||
+          (await window.confirm(
+            `Remove “${removal.title}” from the notebook?`,
+            `What you wrote in it goes, too. You find the file in the ${BIN}.`,
+            'Remove',
+          ));
+        if (!isSure) return false;
+        memory.forget(id);
+        if (removal) await notebook.remove(removal);
+        const bookmark = store.getBookmarks().find(({ note }) => note === id);
+        if (bookmark) store.removeBookmark(bookmark.url);
+        window.dataChanged();
+        window.changed();
+        return true;
+      }),
+    getNotePicture: (window, id, name) =>
+      own(window, () => notebook.picture(id, name), Promise.resolve(null)),
+    showNoteFile: (window, id) =>
+      withNotebook(window, async () => {
+        const path = await notebook.pathOf(id);
+        if (!path)
+          throw new Error('It is not there. A notebook gets its folder with its first note.');
+        if (id !== null) return shell.showItemInFolder(path);
+        const problem = await shell.openPath(path);
+        if (problem) throw new Error(problem);
+      }),
+    moveNotebook: (window) =>
+      withNotebook(window, async () => {
+        await moveNotebook(window, notebook);
+        return notebook.state;
+      }),
 
     readPage: async (window, offset, length): Promise<PageText> => {
       const tab = window.active;
@@ -373,6 +445,7 @@ export function registerHostMethods(context: HostContext): void {
     findEntriesForAi: (window, query) => forAi(window, () => archive.lookUpEntries(query)),
     findChangesForAi: (window, query) => forAi(window, () => archive.lookUpChanges(query)),
     searchPagesForAi: (window, query) => forAi(window, () => search.find(query)),
+    searchNotebookForAi: (window, query) => forAi(window, () => notebook.lookUp(query)),
   };
 
   for (const [method, channel] of Object.entries(HOST_CHANNELS) as [HostMethod, string][]) {

@@ -1,5 +1,20 @@
 import { type Options, defineConfig } from 'tsup';
 
+/** What runs inside pages. `page-text.ts` hands it to them as text, and calls it by its name. */
+const forPages = (file: string, globalName: string): Options => ({
+  ...shared,
+  entry: { [file]: `src/page/${file}.ts` },
+  // Each cleans its folder first, so each has its own.
+  outDir: `dist/${file}`,
+  platform: 'browser',
+  target: 'chrome150',
+  format: ['iife'],
+  globalName,
+  splitting: false,
+  outExtension: () => ({ js: '.js' }),
+  tsconfig: 'tsconfig.page.json',
+});
+
 const shared: Options = {
   platform: 'node',
   target: 'node24',
@@ -18,8 +33,12 @@ const shared: Options = {
 export default defineConfig([
   {
     ...shared,
-    // The index of pages works in a thread, which starts from a file of its own.
-    entry: { main: 'src/main/main.ts', 'search-thread': 'src/main/search-thread.ts' },
+    // The index of pages and the notebook work in threads, which start from files of their own.
+    entry: {
+      main: 'src/main/main.ts',
+      'search-thread': 'src/main/search-thread.ts',
+      'notebook-thread': 'src/main/notebook-thread.ts',
+    },
     outDir: 'dist/main',
     format: ['esm'],
     tsconfig: 'tsconfig.main.json',
@@ -34,17 +53,7 @@ export default defineConfig([
     outExtension: () => ({ js: '.cjs' }),
     tsconfig: 'tsconfig.preload.json',
   },
-  {
-    ...shared,
-    entry: { reader: 'src/page/reader.ts' },
-    outDir: 'dist/page',
-    platform: 'browser',
-    target: 'chrome150',
-    // `page-text.ts` hands it to a page as text, and calls it by this name.
-    format: ['iife'],
-    globalName: 'glorenReader',
-    splitting: false,
-    outExtension: () => ({ js: '.js' }),
-    tsconfig: 'tsconfig.page.json',
-  },
+  forPages('reader', 'glorenReader'),
+  // Its own file, as it is large and only needed when the person remembers a page.
+  forPages('capture', 'glorenCapture'),
 ]);

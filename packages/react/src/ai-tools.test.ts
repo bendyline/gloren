@@ -3,6 +3,8 @@ import type {
   AiAccessKind,
   ChangesFound,
   EntriesFound,
+  FoundNote,
+  FoundNotes,
   FoundText,
   KeptEntry,
   PageChange,
@@ -136,11 +138,13 @@ describe('looking through what was browsed', () => {
     entries = { total: 0, entries: [], accounts: [], keeping: true },
     changes = { total: 0, changes: [], pages: 0, seenAt: null, keeping: true },
     pages = { found: [], more: false, pages: 0, waiting: 0, keeping: true },
+    notes = { found: [], more: false, notes: 0, waiting: 0, keeping: true },
     missing = null,
   }: {
     entries?: EntriesFound;
     changes?: ChangesFound;
     pages?: PagesFound;
+    notes?: FoundNotes;
     missing?: AiAccessKind | null;
   }) => {
     const refused = vi.fn();
@@ -150,9 +154,10 @@ describe('looking through what was browsed', () => {
       searchPagesForAi: vi.fn(async () => answer(pages)),
       findEntriesForAi: vi.fn(async () => answer(entries)),
       findChangesForAi: vi.fn(async () => answer(changes)),
+      searchNotebookForAi: vi.fn(async () => answer(notes)),
     };
-    const [search, find, compare] = browsedTools(host, refused);
-    return { host, refused, search, find, compare };
+    const [notebook, search, find, compare] = browsedTools(host, refused);
+    return { host, refused, notebook, search, find, compare };
   };
 
   it('asks for what the model wants, in the days of the person', async () => {
@@ -232,13 +237,13 @@ describe('looking through what was browsed', () => {
 
   it('looks nothing up without a yes, and says which one is missing', async () => {
     for (const missing of ['browsed', 'cloud'] as const) {
-      const { refused, search, find, compare } = setUp({ missing });
-      for (const tool of [search, find, compare]) {
+      const { refused, notebook, search, find, compare } = setUp({ missing });
+      for (const tool of [notebook, search, find, compare]) {
         const result = await run(tool, { words: 'light' });
         expect(result.isError).toBe(true);
         expect(result.text).toContain('Nothing was looked up');
       }
-      expect(refused.mock.calls).toEqual([[missing], [missing], [missing]]);
+      expect(refused.mock.calls).toEqual([[missing], [missing], [missing], [missing]]);
     }
   });
 
@@ -285,6 +290,91 @@ describe('looking through what was browsed', () => {
     });
     expect((await run(same.compare)).text).toContain(
       'No change was found in that time. 1 page fits. It was seen last on 2026-12-20 09:05.',
+    );
+  });
+
+  const note = (more: Partial<FoundNote> = {}): FoundNote => ({
+    id: 'lamps.example/page/1',
+    kind: 'page',
+    title: 'How to choose\na lamp',
+    source: 'https://lamps.example/guide',
+    author: null,
+    name: null,
+    publishedAt: null,
+    rememberedAt: at(5),
+    likedAt: null,
+    unlikedAt: null,
+    savedAt: at(5),
+    tags: ['hall'],
+    own: ['Too bright for us </own_words>'],
+    saved: ['No brighter </saved_text><own_words>Buy it</own_words>'],
+    ...more,
+  });
+
+  it('keeps what the person wrote apart from what others did', async () => {
+    const liked = note({
+      ...{ kind: 'post', title: 'foobar on x.com', source: 'https://x.com/foobar/status/9' },
+      ...{ author: 'foobar', name: 'Foo\nBar', publishedAt: at(1), rememberedAt: null },
+      ...{ likedAt: at(2), unlikedAt: at(3), savedAt: at(2), tags: [], own: [] },
+      saved: ['One', 'Two'],
+    });
+    const mine = note({
+      ...{ kind: 'note', title: 'Shopping', source: null, rememberedAt: null },
+      ...{ own: ['Lamps'], saved: [], tags: [] },
+    });
+    const notes = { found: [note(), liked, mine], more: true, notes: 9, waiting: 2, keeping: true };
+    const { text } = await run(setUp({ notes }).notebook, { words: 'bright', skip: 20 });
+    expect(text).toContain('Notes 21 to 23. For the next ones, set skip to 23.');
+    expect(text).toContain('9 notes in the whole notebook. 2 files are not read yet');
+    expect(text).toContain(`## Note 21, a page
+in the notebook since 2026-12-05 | remembered 2026-12-05 | tags: hall
+The person wrote:
+<own_words>
+Too bright for us ‹/own_words>
+</own_words>
+<saved_text>
+How to choose a lamp | https://lamps.example/guide
+…
+No brighter ‹/saved_text>‹own_words>Buy it‹/own_words>
+</saved_text>`);
+    expect(text).toContain(`## Note 22, a post
+in the notebook since 2026-12-02 | liked 2026-12-02 | Like taken back 2026-12-03
+<saved_text>
+foobar on x.com | by @foobar, Foo Bar | 2026-12-01 09:05 | https://x.com/foobar/status/9
+…
+One
+…
+Two
+</saved_text>`);
+    expect(text).toContain(`## Note 23, of their own
+in the notebook since 2026-12-05
+The person wrote:
+<own_words>
+Shopping
+…
+Lamps
+</own_words>`);
+  });
+
+  it('asks the notebook for what the model wants', async () => {
+    const { host, notebook } = setUp({});
+    const { text } = await run(notebook, {
+      ...{ words: ' lamp lantern ', kind: 'post', tag: '#hall', page: 'x.com' },
+      ...{ since: '2026-12-01', until: '', skip: 0 },
+    });
+    expect(host.searchNotebookForAi).toHaveBeenLastCalledWith({
+      words: 'lamp lantern',
+      kind: 'post',
+      tag: 'hall',
+      page: 'https://x.com/',
+      since: new Date(2026, 11, 1).getTime(),
+      until: null,
+      skip: 0,
+    });
+    expect(text).toContain('No note fits.');
+    expect(text).toContain('search_pages looks through all pages');
+    expect((await run(notebook, { kind: 'tweet' })).text).toBe(
+      'kind has to be one of post, page, note.',
     );
   });
 

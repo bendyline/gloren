@@ -56,8 +56,9 @@ test('has the tools at hand', async () => {
   await about.getByRole('button', { name: '110%' }).click();
   await expect.poll(async () => (await active())?.zoom).toBe(1);
 
-  await about.getByRole('button', { name: 'Bookmark' }).click();
-  await expect(about.getByRole('button', { name: 'Bookmark', pressed: true })).toBeVisible();
+  await about.getByRole('button', { name: 'Remember' }).click();
+  await expect(about.getByRole('button', { name: 'Remember', pressed: true })).toBeVisible();
+  await expect(section('In your notebook')).toContainText('Remembered today');
 
   await about.getByRole('button', { name: 'Find in page' }).click();
   const find = gloren.ui.getByRole('textbox', { name: 'Find in page' });
@@ -189,5 +190,6 @@ test('a private window has the tools, and neither AI nor a history', async () =>
   await expect(tools.getByRole('textbox')).toHaveCount(0);
   await expect(tools.getByRole('button', { name: /AI/ })).toHaveCount(0);
   await expect(tools.getByRole('button', { name: 'History' })).toHaveCount(0);
-  await expect(tools.getByRole('button', { name: 'Bookmark' })).toHaveCount(0);
+  await expect(tools.getByRole('button', { name: 'Remember' })).toHaveCount(0);
+  await expect(tools.getByRole('button', { name: 'Notebook' })).toHaveCount(0);
 });

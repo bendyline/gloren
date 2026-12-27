@@ -89,7 +89,7 @@ const answerQuestions = (...answers: ('yes' | 'no')[]) =>
     Object.assign(dialog, { showMessageBox });
   }, answers);
 const asked = () => gloren.app.evaluate(() => Reflect.get(globalThis, 'asked') as string[]);
-const BROWSED = 'May AI look through what you browsed?';
+const BROWSED = 'May AI look through your notebook and what you browsed?';
 const CLOUD = 'May models that do not run on this computer look through it, too?';
 
 test('AI looks through what was browsed after a yes, and models elsewhere after another', async () => {
@@ -110,7 +110,9 @@ test('AI looks through what was browsed after a yes, and models elsewhere after 
 
   await answerQuestions('no', 'yes', 'yes');
   await gloren.go('gloren://settings');
-  const browsed = gloren.ui.getByRole('checkbox', { name: 'AI may look through what you browsed' });
+  const browsed = gloren.ui.getByRole('checkbox', {
+    name: 'AI may look through your notebook and what you browsed',
+  });
   const cloud = gloren.ui.getByRole('checkbox', {
     name: 'Cloud models may, too',
   });
@@ -287,7 +289,7 @@ test('asks for a yes where it is missing, and keeps a chat with it from a model 
 
   await ask('Which jobs?');
   await expect(toolbox).toContainText('I may not look.');
-  await expect(toolbox).toContainText('AI may not look through what you browsed');
+  await expect(toolbox).toContainText('AI may not look through your notebook and what you browsed');
   await allow.click();
   await expect.poll(asked).toEqual([BROWSED]);
   await expect(allow).toBeVisible();
@@ -307,7 +309,9 @@ test('asks for a yes where it is missing, and keeps a chat with it from a model 
   await expect.poll(turns).toContainEqual(['And now?', 2]);
 
   await standIn(false);
-  await expect(toolbox).toContainText('and so is what it looks up in what you browsed.');
+  await expect(toolbox).toContainText(
+    'and so is what it looks up in your notebook and in what you browsed.',
+  );
   await ask('And here?');
   await expect.poll(turns).toEqual([['And here?', 4]]);
 

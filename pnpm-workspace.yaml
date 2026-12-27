@@ -26,3 +26,8 @@ allowBuilds:
   # Fetches its binary on first use and checks it against the checksums in the package.
   "electron": false
   "esbuild": true
+
+overrides:
+  # squisq narrows its rule for colons, and does not know the one of 3.2. Notes would say `10\:30`.
+  # squisq after 2.15.2 knows it, so this can go then.
+  mdast-util-directive: 3.1.0
