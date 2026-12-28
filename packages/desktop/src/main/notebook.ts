@@ -20,29 +20,41 @@ import {
 } from 'node:fs';
 import { copyFile, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type {
-  FoundNotes,
-  Note,
-  NoteChanged,
-  NoteLookup,
-  NoteQuery,
-  NotebookProblem,
-  NotebookState,
-  NotesFound,
+import {
+  type FoundNote,
+  type FoundNotes,
+  type Note,
+  type NoteChanged,
+  type NoteLookup,
+  type NoteQuery,
+  type NotebookFolder,
+  type NotebookProblem,
+  type NotebookState,
+  type NotesFound,
+  addedFolderOf,
 } from '@bendyline/gloren';
+import type { Meaning } from './meaning.ts';
 import { type Content, type LoadedPicture, pictureEnding, writeContent } from './note-content.ts';
 import {
   ABOUT_THIS_NOTEBOOK,
+  FORMER_ABOUTS,
   type NewNote,
   type NoteEdit,
   editNote,
+  fileStem,
   newNote,
   placeOf,
   readNote,
 } from './note-file.ts';
+import { UNNAMED, hash } from './note-names.ts';
+import type { Related } from './notebook-host.ts';
 import {
+  type DraftSources,
   type FileState,
+  type LearntPart,
   NotebookIndex,
+  type PartToRead,
+  type PostToRelate,
   type RememberedPage,
   nameOf,
   versionOf,
@@ -51,12 +63,21 @@ import {
 const README = 'README.md';
 const PICTURES = 'pictures';
 const NOTE = /\.(?:md|markdown)$/i;
+/** What counts as a note in a folder that the person added. Not all programs write Markdown. */
+const NOTE_ELSEWHERE = /\.(?:md|markdown|mdx|txt)$/i;
+/** Such as those of programs, and what they downloaded. */
+const NOT_LOOKED_INTO = /(?:^|\/)(?:\.[^/]*|node_modules)$/;
+/** Of an added folder. Whoever chooses a whole drive did not mean it. */
+const MOST_NOTES = 10_000;
+const MOST_ENTRIES = 200_000;
 /** Files that Gloren is just writing, or was when the computer went off. */
 const UNFINISHED = /^\.gloren-[\w-]+\.tmp$/;
 const UNFINISHED_MS = 86_400_000;
 const LARGEST_NOTE = 5_000_000;
 const LARGEST_SHOWN = 20_000_000;
 const DEEPEST = 16;
+/** Enough to say what somebody cares about. */
+const MOST_TAGS = 20;
 /** A program that saves a file, and a service that syncs a folder, make many changes at once. */
 const QUIET_MS = 400;
 const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -79,6 +100,50 @@ export interface NotebookPlace {
   readonly isUsual: boolean;
   /** The file of the index. */
   readonly index: string;
+  /** Folders from elsewhere. */
+  readonly added?: readonly AddedFolder[];
+}
+
+/** A folder that the person added. It stays where it is. */
+export type AddedFolder = Pick<NotebookFolder, 'id' | 'name' | 'path'>;
+
+/** What the thread knows. Which folders are for drafts is a decision of the person, and not here. */
+export interface NotebookThreadState
+  extends Omit<NotebookState, 'folders' | 'notesInDrafts' | 'meaning'> {
+  readonly folders: readonly Omit<NotebookFolder, 'inDrafts'>[];
+}
+
+type FoundFile = FileState & { readonly madeAt: number };
+
+/** The folder of the notebook, or one that the person added, and how far Gloren knows it. */
+class Root {
+  path: string;
+  /** Null for the notebook itself. */
+  readonly added: AddedFolder | null;
+  isLookWanted = true;
+  /** Files that changed, and still have to be read. */
+  readonly waiting = new Map<string, FoundFile>();
+  problem: NotebookProblem | null = null;
+  /** Whether all files were there at the last look, so that what is not known is gone. */
+  isWhole = false;
+  watcher: FSWatcher | null = null;
+  timer: NodeJS.Timeout | undefined;
+
+  constructor(path: string, added: AddedFolder | null) {
+    this.path = path;
+    this.added = added;
+  }
+
+  /** What files are called in the index, by their way from here. */
+  nameOf(way: string): string {
+    return this.added ? `${this.added.id}/${way}` : way;
+  }
+
+  unfollow(): void {
+    clearTimeout(this.timer);
+    this.watcher?.close();
+    this.watcher = null;
+  }
 }
 
 /** What has to go when a note does. Paths as the system knows them. */
@@ -89,6 +154,8 @@ export interface Removal {
   readonly title: string;
   /** Whether the person wrote something in it. */
   readonly hasWords: boolean;
+  /** Whether it is in a folder that they added. */
+  readonly isElsewhere: boolean;
 }
 
 /** What is in a folder that the person chose for the notebook. */
@@ -109,42 +176,51 @@ export type Chosen =
  * All of this blocks, so it belongs into a thread of its own: see `notebook-thread.ts`.
  */
 export class Notebook {
-  #folder: string;
+  readonly #own: Root;
+  #added: readonly Root[] = [];
   #isUsual: boolean;
   readonly #index: NotebookIndex;
   readonly #wake: () => void;
-  #isLookWanted = true;
-  /** Files that changed, and still have to be read. */
-  readonly #waiting = new Map<string, FileState & { readonly madeAt: number }>();
-  #problem: NotebookProblem | null = null;
-  /** Whether all files were there at the last look, so that what is not known is gone. */
-  #isWhole = false;
   #isMoving = false;
-  #watcher: FSWatcher | null = null;
-  #timer: NodeJS.Timeout | undefined;
 
   /** `wake` is called when there is something to do. */
-  constructor({ folder, isUsual, index }: NotebookPlace, wake: () => void = () => {}) {
-    this.#folder = folder;
+  constructor({ folder, isUsual, index, added = [] }: NotebookPlace, wake: () => void = () => {}) {
+    this.#own = new Root(folder, null);
     this.#isUsual = isUsual;
     this.#index = new NotebookIndex(index, folder);
     this.#wake = wake;
+    this.setAdded(added);
+  }
+
+  /** The notebook itself first, so that it does not wait for the others. */
+  get #roots(): readonly Root[] {
+    return [this.#own, ...this.#added];
+  }
+
+  get #folder(): string {
+    return this.#own.path;
   }
 
   close(): void {
-    clearTimeout(this.#timer);
-    this.#watcher?.close();
+    for (const root of this.#roots) root.unfollow();
     this.#index.close();
   }
 
-  get state(): NotebookState {
+  get state(): NotebookThreadState {
     const { size } = this.#index;
     return {
       folder: this.#folder,
       notes: size,
-      waiting: this.#waiting.size,
-      problem: this.#problem,
+      waiting: this.#waitingCount,
+      problem: this.#own.problem,
+      folders: this.#added.flatMap(({ added, problem }) =>
+        added ? [{ ...added, notes: this.#index.sizeOf(added.id), problem }] : [],
+      ),
     };
+  }
+
+  get #waitingCount(): number {
+    return this.#roots.reduce((sum, { waiting }) => sum + waiting.size, 0);
   }
 
   /** Goes up with everything that a list of notes could show. */
@@ -158,110 +234,170 @@ export class Notebook {
 
   /** Whether what is not known now is not in the notebook. */
   get isComplete(): boolean {
-    return this.#isWhole && !this.#isLookWanted && this.#waiting.size === 0;
+    const { isWhole, isLookWanted, waiting } = this.#own;
+    return isWhole && !isLookWanted && waiting.size === 0;
+  }
+
+  // Folders from elsewhere
+
+  /** These are all that there are. What was read from others is forgotten, and nothing else happens. */
+  setAdded(folders: readonly AddedFolder[]): void {
+    const before = new Map(this.#added.map((root) => [root.added?.id, root]));
+    this.#added = folders.map((folder) => before.get(folder.id) ?? new Root(folder.path, folder));
+    for (const root of before.values()) if (!this.#added.includes(root)) root.unfollow();
+    this.#index.setFolders(new Map(folders.map(({ id, name }) => [id, name])));
+    this.#wake();
+  }
+
+  /** How many notes are in a folder that the person wants to add. Throws when it cannot be one. */
+  inspectToAdd(folder: string): number {
+    for (const { path, added } of this.#roots) {
+      const it = added ? `“${added.name}”, which you added` : 'your notebook';
+      if (relative(path, folder) === '') {
+        throw new Error(
+          added ? `You added this folder already: “${added.name}”.` : `This is ${it}.`,
+        );
+      }
+      if (isInside(path, folder)) throw new Error(`This folder is in ${it}. It is there already.`);
+      if (isInside(folder, path)) {
+        throw new Error(`This folder is around ${it}. Choose one that is not.`);
+      }
+    }
+    // Says why, if it cannot be read.
+    readdirSync(folder);
+    return filesBelow(folder, { ...ELSEWHERE, most: MOST_NOTES }).files.size;
+  }
+
+  /** Begin a note in an added folder, or in one below it, as `CountedFolder.id`. */
+  begin(folder: string): Note {
+    const root = this.#added.find(({ added }) => added?.id === addedFolderOf(folder));
+    if (!root) throw new Error('This folder is not in the notebook any more.');
+    const at = this.#pathOf(folder);
+    if (!existsSync(at)) throw new Error(`This folder is not there: ${at}`);
+    for (let number = 1; number < 1_000; number += 1) {
+      const file = `${folder}/${UNNAMED}${number === 1 ? '' : ` ${number}`}.md`;
+      // Without what Gloren writes at the top of its own notes. This is another program's folder.
+      if (!writeNew(this.#pathOf(file), `# ${UNNAMED}\n`)) continue;
+      this.#take(file);
+      const note = this.get(this.#index.idOf(file) ?? '');
+      if (note) return note;
+    }
+    throw new Error('The note could not be saved.');
+  }
+
+  /** Where an added folder is, or one below it. Null when it is not there. */
+  folderPath(folder: string): string | null {
+    const isKnown = this.#added.some(({ added }) => added?.id === addedFolderOf(folder));
+    const path = isKnown ? this.#pathOf(folder) : null;
+    return path !== null && existsSync(path) ? path : null;
   }
 
   // Following the folder
 
   /** Look at all files soon. Only those that changed are read. */
-  look(): void {
-    this.#isLookWanted = true;
+  look(roots: readonly Root[] = this.#roots): void {
+    for (const root of roots) root.isLookWanted = true;
     this.#wake();
   }
 
   /** Do one piece of what there is to do. Returns whether that was all. */
   work(): boolean {
-    if (this.#isLookWanted) {
-      this.#isLookWanted = false;
-      this.#walk();
-    } else {
-      const [next] = this.#waiting;
+    const isBusy = ({ isLookWanted, waiting }: Root) => isLookWanted || waiting.size > 0;
+    const root = this.#roots.find(isBusy);
+    if (root?.isLookWanted) {
+      root.isLookWanted = false;
+      this.#walk(root);
+    } else if (root) {
+      const [next] = root.waiting;
       if (next) {
-        this.#waiting.delete(next[0]);
-        this.#read(...next);
+        root.waiting.delete(next[0]);
+        this.#read(root, ...next);
       }
     }
-    return !this.#isLookWanted && this.#waiting.size === 0;
+    if (this.#roots.some(isBusy)) return false;
+    this.#index.tidy();
+    return true;
   }
 
-  #walk(): void {
-    const known = this.#index.files();
-    this.#waiting.clear();
-    this.#isWhole = false;
+  #walk(root: Root): void {
+    const known = this.#index.files(root.added?.id ?? null);
+    root.waiting.clear();
+    root.isWhole = false;
     let isEmpty = false;
     try {
-      isEmpty = readdirSync(this.#folder).length === 0;
+      isEmpty = readdirSync(root.path).length === 0;
     } catch (error) {
-      const isNew = this.#isUsual && known.size === 0 && isMissing(error);
-      this.#problem = isNew ? null : isMissing(error) ? 'missing' : 'unreadable';
-      this.#isWhole = isNew;
+      const isNew = !root.added && this.#isUsual && known.size === 0 && isMissing(error);
+      root.problem = isNew ? null : isMissing(error) ? 'missing' : 'unreadable';
+      root.isWhole = isNew;
       return;
     }
     // As where a drive or an account should be. Gloren itself never leaves it without a file.
     if (isEmpty && known.size > 0) {
-      this.#problem = 'missing';
+      root.problem = 'missing';
       return;
     }
-    const { files, isWhole } = filesBelow(this.#folder, {
-      wants: (path) => NOTE.test(path) && path !== README,
-      skips: (path) => path === PICTURES || /(?:^|\/)(?:\.[^/]*|node_modules)$/.test(path),
-    });
+    const { files: found, isWhole } = filesBelow(root.path, root.added ? ELSEWHERE : IN_NOTEBOOK);
+    const files = new Map([...found].map(([way, state]) => [root.nameOf(way), state]));
     for (const [path, state] of files) {
       const before = known.get(path);
       if (before?.mtime !== state.mtime || before.size !== state.size) {
-        this.#waiting.set(path, state);
+        root.waiting.set(path, state);
       }
     }
-    this.#problem = isWhole ? null : 'unreadable';
-    this.#isWhole = isWhole;
+    root.problem = isWhole ? null : 'unreadable';
+    root.isWhole = isWhole;
     if (isWhole) {
       for (const path of known.keys()) {
         // It may have come while this was looking.
         if (!files.has(path) && !existsSync(this.#pathOf(path))) this.#index.remove(path);
       }
     }
-    this.#follow();
+    this.#follow(root);
   }
 
-  #read(file: string, state: FileState & { readonly madeAt: number }): void {
+  #read(root: Root, file: string, state: FoundFile): void {
     try {
       this.#index.put(file, this.#textOf(file), state, state.madeAt);
     } catch (error) {
       if (isMissing(error)) this.#index.remove(file);
       else if (codeOf(error) || error instanceof TypeError) {
         // Another program holds it, it is only in a cloud that cannot be reached, or it is no text.
-        this.#problem = 'unreadable';
-        this.#isWhole = false;
+        root.problem = 'unreadable';
+        root.isWhole = false;
       } else throw error;
     }
   }
 
   /** The system says that something changed. It does not say reliably what, so that only means to look. */
-  #follow(): void {
-    if (this.#watcher) return;
+  #follow(root: Root): void {
+    if (root.watcher) return;
     try {
-      const watcher = watch(this.#folder, { recursive: true }, (_event, name) => {
+      const watcher = watch(root.path, { recursive: true }, (_event, name) => {
         if (name && UNFINISHED.test(nameOf(String(name).replaceAll(sep, '/')))) return;
-        clearTimeout(this.#timer);
-        this.#timer = setTimeout(() => this.look(), QUIET_MS);
+        clearTimeout(root.timer);
+        root.timer = setTimeout(() => this.look([root]), QUIET_MS);
       });
-      this.#watcher = watcher;
-      watcher.on('error', () => this.#unfollow());
+      root.watcher = watcher;
+      watcher.on('error', () => root.unfollow());
     } catch {
       // Not every drive can say it. Then Gloren looks when its window comes to the front.
     }
   }
 
-  #unfollow(): void {
-    clearTimeout(this.#timer);
-    this.#watcher?.close();
-    this.#watcher = null;
-  }
-
   // Files
 
+  #rootOf(file: string): Root {
+    const id = addedFolderOf(file);
+    const root = id === null ? this.#own : this.#added.find(({ added }) => added?.id === id);
+    if (!root) throw new Error('This folder is not in the notebook any more.');
+    return root;
+  }
+
   #pathOf(file: string): string {
-    return join(this.#folder, ...file.split('/'));
+    const root = this.#rootOf(file);
+    const way = root.added ? file.slice(root.added.id.length + 1) : file;
+    return join(root.path, ...way.split('/'));
   }
 
   #textOf(file: string): string {
@@ -272,17 +408,18 @@ export class Notebook {
 
   /** Make the folder if this is the first note, but not where one should be. */
   #prepare(): void {
+    const own = this.#own;
     if (this.#isMoving) throw new Error('The notebook is just moving. Try again in a moment.');
-    if (this.#isLookWanted) {
-      this.#isLookWanted = false;
-      this.#walk();
+    if (own.isLookWanted) {
+      own.isLookWanted = false;
+      this.#walk(own);
     }
-    if (this.#problem === 'missing') {
+    if (own.problem === 'missing') {
       throw new Error(`The folder of your notebook is not there: ${this.#folder}`);
     }
     mkdirSync(this.#folder, { recursive: true });
-    writeNew(join(this.#folder, README), ABOUT_THIS_NOTEBOOK);
-    this.#follow();
+    introduce(this.#folder);
+    this.#follow(own);
   }
 
   /** Read a file that was just written. */
@@ -290,17 +427,38 @@ export class Notebook {
     const path = this.#pathOf(file);
     const { mtimeMs, size, birthtimeMs } = statSync(path);
     this.#index.put(file, this.#textOf(file), { mtime: mtimeMs, size }, birthtimeMs || mtimeMs);
-    this.#waiting.delete(file);
+    this.#rootOf(file).waiting.delete(file);
   }
 
   // Notes
 
-  find(query: NoteQuery): NotesFound {
-    return this.#index.find(query);
+  find(query: NoteQuery, meaning: Meaning | null = null): NotesFound {
+    return this.#index.find(query, meaning);
   }
 
-  lookUp(query: NoteLookup): Omit<FoundNotes, 'keeping'> {
-    return { ...this.#index.lookUp(query), waiting: this.#waiting.size };
+  lookUp(query: NoteLookup, meaning: Meaning | null = null): Omit<FoundNotes, 'keeping'> {
+    return { ...this.#index.lookUp(query, meaning), waiting: this.#waitingCount };
+  }
+
+  sources(text: string, from: DraftSources, meaning: Meaning | null = null): FoundNote[] {
+    return this.#index.sources(text, from, meaning);
+  }
+
+  /** How many parts the notes have, and how many of them were read for what they mean. */
+  get meanings(): { readonly total: number; readonly read: number } {
+    return this.#index.meanings;
+  }
+
+  unread(most: number): PartToRead[] {
+    return this.#index.unread(most);
+  }
+
+  learn(parts: readonly LearntPart[]): void {
+    this.#index.learn(parts);
+  }
+
+  related(posts: readonly PostToRelate[]): Related {
+    return { posts: this.#index.related(posts), tags: this.#index.tags(MOST_TAGS) };
   }
 
   /** The note as it is now, whatever the index still says. */
@@ -311,8 +469,9 @@ export class Notebook {
       this.#take(file);
     } catch (error) {
       if (!isMissing(error)) throw new Error(`Gloren cannot read ${this.#pathOf(file)}.`);
-      if (this.#problem !== 'missing' && existsSync(this.#folder)) this.#index.remove(file);
-      this.look();
+      const root = this.#rootOf(file);
+      if (root.problem !== 'missing' && existsSync(root.path)) this.#index.remove(file);
+      this.look([root]);
       return null;
     }
     // Another program may have given it another id.
@@ -377,7 +536,8 @@ export class Notebook {
    * when the note is not there.
    */
   edit(id: string, version: string | null, edit: NoteEdit): NoteChanged | null {
-    this.#prepare();
+    // A note from elsewhere does not need the folder of the notebook.
+    if (this.#index.head(id)?.folder == null) this.#prepare();
     const note = this.get(id);
     if (!note) return null;
     if (version !== null && note.version !== version) return { kind: 'other', note };
@@ -394,6 +554,7 @@ export class Notebook {
 
   /** A note of the person's own is called what they call it, unless they gave its file another name. */
   #renamed({ id, kind, title, file }: Note, next: string | undefined): string {
+    if (next !== undefined && addedFolderOf(file)) return this.#named(file, title, next);
     if (next === undefined || kind !== 'note' || !file.startsWith('notes/')) return file;
     const stem = placeOf({ id, kind, title }).replace(/\.md$/, '');
     if (!file.startsWith(stem) || !/^(?: \d+)?\.md$/.test(file.slice(stem.length))) return file;
@@ -410,12 +571,39 @@ export class Notebook {
     return file;
   }
 
+  /**
+   * A file in an added folder gets its name with its first title, while it still has the one from
+   * `begin`. All others keep theirs: links and addresses may lead to them.
+   */
+  #named(file: string, title: string, next: string): string {
+    const [name, at] = [nameOf(file), file.slice(0, file.lastIndexOf('/') + 1)];
+    const stem = fileStem(next);
+    if (title !== UNNAMED || !stem || !/^New note(?: \d+)?\.md$/.test(name)) return file;
+    for (let number = 1; number < 1_000; number += 1) {
+      const to = `${at}${stem}${number === 1 ? '' : ` ${number}`}.md`;
+      if (existsSync(this.#pathOf(to))) continue;
+      retried(() => renameSync(this.#pathOf(file), this.#pathOf(to)));
+      this.#index.rename(file, to);
+      return to;
+    }
+    return file;
+  }
+
   /** What has to go with a note. Null when it is not there. */
   removal(id: string): Removal | null {
-    const files = this.#index.filesOf(id);
     const note = this.#index.head(id);
     if (!note) return null;
+    if (note.folder !== null) {
+      // It was there before Gloren was, so the person is always asked, and nothing goes along.
+      const path = this.#pathOf(note.file);
+      return {
+        ...{ notes: [path], pictures: [], title: note.title },
+        ...{ hasWords: true, isElsewhere: true },
+      };
+    }
     if (this.#isMoving) throw new Error('The notebook is just moving. Try again in a moment.');
+    const files = this.#index.filesOf(id);
+    if (this.isComplete) files.push(...this.#index.leftWithout(id));
     return {
       notes: files.map((file) => this.#pathOf(file)),
       pictures: this.isComplete
@@ -425,7 +613,8 @@ export class Notebook {
             .filter((path) => existsSync(path))
         : [],
       title: note.title,
-      hasWords: note.own !== '' || note.tags.length > 0,
+      hasWords: note.own !== '' || note.tags.length > 0 || (note.kind === 'note' && !!note.saved),
+      isElsewhere: false,
     };
   }
 
@@ -446,10 +635,13 @@ export class Notebook {
     } catch {
       // It is not written as an address.
     }
+    const root = this.#rootOf(file);
     const beside = join(dirname(this.#pathOf(file)), path);
-    // The note may have been moved, and then its way to the pictures leads elsewhere.
-    for (const one of [beside, this.#pathOf(`${PICTURES}/${nameOf(name)}`)]) {
-      if (!isInside(this.#folder, one)) continue;
+    // The note may have been moved, and then its way to the pictures leads elsewhere. In a blog, the
+    // way may begin at the top of the site.
+    const other = join(root.path, root.added ? path : `${PICTURES}/${nameOf(name)}`);
+    for (const one of [beside, other]) {
+      if (!isInside(root.path, one)) continue;
       try {
         if (statSync(one).size > LARGEST_SHOWN) continue;
         const body = readFileSync(one);
@@ -467,7 +659,9 @@ export class Notebook {
   inspect(folder: string): Chosen {
     const [from, to] = [this.#folder, folder];
     if (relative(from, to) === '') return 'same';
-    if (isInside(from, to) || isInside(to, from)) return 'overlapping';
+    const isNear = ({ path }: Root) =>
+      relative(path, to) === '' || isInside(path, to) || isInside(to, path);
+    if (this.#roots.some(isNear)) return 'overlapping';
     try {
       const names = readdirSync(folder);
       if (names.length === 0) return 'empty';
@@ -499,7 +693,7 @@ export class Notebook {
         if (await copyTo(this.#pathOf(file), join(folder, ...file.split('/')))) renamed += 1;
       }
       this.#settle(folder, false);
-      writeNew(join(folder, README), ABOUT_THIS_NOTEBOOK);
+      introduce(folder);
       return renamed;
     } finally {
       this.#isMoving = false;
@@ -510,16 +704,16 @@ export class Notebook {
   use(folder: string, isUsual: boolean): void {
     mkdirSync(folder, { recursive: true });
     this.#settle(folder, isUsual);
-    writeNew(join(folder, README), ABOUT_THIS_NOTEBOOK);
+    introduce(folder);
   }
 
   #settle(folder: string, isUsual: boolean): void {
-    this.#unfollow();
-    this.#folder = folder;
+    this.#own.unfollow();
+    this.#own.path = folder;
     this.#isUsual = isUsual;
     this.#index.belongTo(folder);
-    this.#problem = null;
-    this.look();
+    this.#own.problem = null;
+    this.look([this.#own]);
   }
 }
 
@@ -537,18 +731,36 @@ const hasOurReadme = (path: string): boolean => {
 };
 
 interface Below {
-  readonly files: Map<string, FileState & { readonly madeAt: number }>;
+  readonly files: Map<string, FoundFile>;
   /** Whether every folder could be read. */
   readonly isWhole: boolean;
 }
 
+interface Wanted {
+  wants(path: string): boolean;
+  skips(path: string): boolean;
+  /** Throws when there are more. */
+  readonly most?: number;
+}
+const IN_NOTEBOOK: Wanted = {
+  wants: (path) => NOTE.test(path) && path !== README,
+  skips: (path) => path === PICTURES || NOT_LOOKED_INTO.test(path),
+};
+const ELSEWHERE: Wanted = {
+  wants: (path) => NOTE_ELSEWHERE.test(path) && !/(?:^|\/)\./.test(path),
+  skips: (path) => NOT_LOOKED_INTO.test(path),
+};
+
+class TooMuch extends Error {
+  override readonly message =
+    'There is too much in this folder for a notebook. Choose one in it that has your notes.';
+}
+
 /** All files in a folder and below it, by their path from there, with `/`. */
-function filesBelow(
-  folder: string,
-  { wants, skips }: { wants(path: string): boolean; skips(path: string): boolean },
-): Below {
+function filesBelow(folder: string, { wants, skips, most }: Wanted): Below {
   const files: Below['files'] = new Map();
   let isWhole = true;
+  let seen = 0;
   const go = (at: string, depth: number) => {
     let entries: ReturnType<typeof namesIn>;
     try {
@@ -557,6 +769,8 @@ function filesBelow(
       if (!isMissing(error)) isWhole = false;
       return;
     }
+    seen += entries.length;
+    if (most !== undefined && (files.size > most || seen > MOST_ENTRIES)) throw new TooMuch();
     for (const entry of entries) {
       const path = at ? `${at}/${entry.name}` : entry.name;
       try {
@@ -571,11 +785,13 @@ function filesBelow(
           files.set(path, { mtime: mtimeMs, size, madeAt: birthtimeMs || mtimeMs });
         }
       } catch (error) {
+        if (error instanceof TooMuch) throw error;
         if (!isMissing(error)) isWhole = false;
       }
     }
   };
   go('', 0);
+  if (most !== undefined && files.size > most) throw new TooMuch();
   return { files, isWhole };
 }
 
@@ -637,6 +853,18 @@ function writeNew(path: string, content: string | Uint8Array): boolean {
   } catch (error) {
     if (codeOf(error) === 'EEXIST') return false;
     throw error;
+  }
+}
+
+/** Say in the folder what it is. */
+function introduce(folder: string): void {
+  const path = join(folder, README);
+  if (writeNew(path, ABOUT_THIS_NOTEBOOK)) return;
+  try {
+    const text = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
+    if (FORMER_ABOUTS.has(hash(text, 16))) writeOver(path, ABOUT_THIS_NOTEBOOK);
+  } catch {
+    // It is only in the cloud, or another program holds it. No note has to wait for that.
   }
 }
 

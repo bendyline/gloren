@@ -1,6 +1,7 @@
-import type { GlorenHost, TabState, WindowState } from '@bendyline/gloren';
+import type { GlorenHost, TabNotice, TabState, WindowState } from '@bendyline/gloren';
 import { type DragEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Icon, SiteIcon } from './icons.tsx';
+import { whenInText } from './text.ts';
 
 /**
  * The tabs, one below the other, at the left of the page, and the pinned ones above the others.
@@ -126,6 +127,8 @@ function Tab({
     if (event.key === 'Delete') void host.closeTab(tab.id);
   };
   const loading = tab.load !== 'idle' && !tab.internal;
+  const { notice } = tab;
+  const news = notice && sayNotice(notice);
   return (
     <div
       ref={self}
@@ -133,6 +136,7 @@ function Tab({
       data-active={active || undefined}
       data-landing={landing}
       data-audible={(tab.audible && !tab.muted) || undefined}
+      data-notice={notice?.kind}
       draggable
       {...drag}
     >
@@ -141,7 +145,8 @@ function Tab({
         role="tab"
         aria-selected={active}
         tabIndex={active ? 0 : -1}
-        title={tab.title}
+        aria-label={news ? `${tab.title}, ${news}` : undefined}
+        title={news ? `${tab.title}\n${news}` : tab.title}
         className="gl-tab-main"
         // On the way down, as in other browsers, and before the page can lose the focus.
         onMouseDown={(event) => event.button === 0 && !active && host.activateTab(tab.id)}
@@ -152,6 +157,11 @@ function Tab({
       >
         {loading ? <span className="gl-spinner" /> : <TabIcon tab={tab} />}
         <span className="gl-tab-title">{tab.title}</span>
+        {notice && (
+          <span className="gl-tab-notice" aria-hidden="true">
+            {notice.kind === 'unread' && (notice.count > 99 ? '99+' : notice.count)}
+          </span>
+        )}
       </button>
       {(tab.audible || tab.muted) && (
         <button
@@ -174,6 +184,12 @@ function Tab({
       </button>
     </div>
   );
+}
+
+/** Null where the title says it already. */
+function sayNotice(notice: TabNotice): string | null {
+  if (notice.kind === 'asks') return 'waits for your answer';
+  return notice.kind === 'changed' ? `changed ${whenInText(notice.at)}` : null;
 }
 
 function TabIcon({ tab }: { tab: TabState }) {

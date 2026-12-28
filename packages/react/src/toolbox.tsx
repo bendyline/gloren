@@ -14,7 +14,8 @@ import {
   type WindowState,
   addressParts,
 } from '@bendyline/gloren';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Recommendations, useAdvice } from './advice.tsx';
 import { Assistant, type ToolboxView } from './assistant.tsx';
 import { EntryCard, useEntryPictures } from './entry-card.tsx';
 import { Icon, IconButton, type IconName, SiteIcon } from './icons.tsx';
@@ -22,6 +23,7 @@ import { NotebookTrouble, PageNoteCard } from './note-parts.tsx';
 import { useNotebook, usePageNote } from './page-note.tsx';
 import { DownloadRow, useDownloads } from './pages.tsx';
 import { dayOf, languageOf, readingTime, sizeOf, visitsOf } from './text.ts';
+import { useData } from './use-data.ts';
 import { usePageInfo } from './use-page-info.ts';
 import { TextButton, Versions, usePageVersions } from './versions.tsx';
 
@@ -41,6 +43,7 @@ export function Toolbox({
   onClose,
   onCollection,
   onNote,
+  onAiSettings,
 }: {
   host: GlorenHost;
   ai: AiHost;
@@ -52,12 +55,20 @@ export function Toolbox({
   onCollection: (search: string) => void;
   /** Open the notebook with a note. */
   onNote: (id: string) => void;
+  /** Open the settings where all about AI is. */
+  onAiSettings: () => void;
 }) {
   const [view, setView] = useState<ToolboxView>('tools');
   const page = tab && !tab.internal && !tab.problem ? tab : null;
   const showsTools = view === 'tools';
   const info = usePageInfo(host, page, visible && showsTools);
   const versions = usePageVersions(host, page, visible && showsTools);
+  const advice = useAdvice(host, page, visible && showsTools);
+  // It opened the toolbox because there is something to say about them.
+  useEffect(
+    () => host.onEvent((event) => event.kind === 'advice' && event.open && setView('tools')),
+    [host],
+  );
 
   return (
     <>
@@ -70,11 +81,23 @@ export function Toolbox({
       </header>
       {/* A private window has no AI, and its app would refuse it. */}
       {kind === 'normal' && (
-        <Assistant ai={ai} host={host} tab={tab} view={view} onView={setView} />
+        <Assistant
+          ai={ai}
+          host={host}
+          tab={tab}
+          view={view}
+          onView={setView}
+          onSettings={onAiSettings}
+        />
       )}
       <div className="gl-tools" hidden={!showsTools}>
         {page ? (
           <>
+            {advice && (
+              <Section title="Recommendations">
+                <Recommendations host={host} advice={advice} onModels={() => setView('settings')} />
+              </Section>
+            )}
             <PageSection host={host} page={page} info={info} isPrivate={kind === 'private'} />
             {kind === 'normal' && (
               <NoteSection
@@ -192,6 +215,11 @@ function PageSection({
   isPrivate: boolean;
 }) {
   const run = (command: Command) => () => void host.run(command);
+  const [forDevelopers] = useData(
+    host,
+    useCallback(() => host.getSettings().then(({ developerTools }) => developerTools), [host]),
+    false,
+  );
   return (
     <Section title="This page">
       <div className="gl-about-page">
@@ -207,20 +235,14 @@ function PageSection({
         <Fact name="Visits" value={info?.visits ? visitsOf(info.visits) : null} />
         <Fact name="Memory" value={info?.memoryBytes ? sizeOf(info.memoryBytes) : null} />
       </dl>
-      <div className="gl-zoom-tool">
-        <span>Zoom</span>
-        <IconButton name="minus" label="Zoom out" onClick={run('zoom-out')} />
-        <button
-          type="button"
-          className="gl-text-button"
-          title="Actual size"
-          onClick={run('zoom-reset')}
-        >
-          {Math.round(page.zoom * 100)}%
-        </button>
-        <IconButton name="plus" label="Zoom in" onClick={run('zoom-in')} />
-      </div>
       <div className="gl-tool-grid">
+        <div className="gl-tool gl-zoom-tool">
+          <IconButton name="minus" label="Zoom out" onClick={run('zoom-out')} />
+          <button type="button" title="Actual size" onClick={run('zoom-reset')}>
+            Zoom: {Math.round(page.zoom * 100)}%
+          </button>
+          <IconButton name="plus" label="Zoom in" onClick={run('zoom-in')} />
+        </div>
         <Tool icon="search" label="Find in page" onClick={run('find')} />
         {!isPrivate && (
           <Tool icon="star" label="Remember" pressed={page.remembered} onClick={run('remember')} />
@@ -236,14 +258,18 @@ function PageSection({
         <Tool icon="save" label="Save page" onClick={run('save-page')} />
         <Tool icon="reload" label="Load afresh" onClick={run('reload-fresh')} />
         <Tool icon="expand" label="Full screen" onClick={run('full-screen')} />
-        <Tool icon="code" label="View source" onClick={run('view-source')} />
-        <Tool icon="inspect" label="Developer tools" onClick={run('developer-tools')} />
+        {forDevelopers && (
+          <>
+            <Tool icon="code" label="View source" onClick={run('view-source')} />
+            <Tool icon="inspect" label="Developer tools" onClick={run('developer-tools')} />
+          </>
+        )}
       </div>
     </Section>
   );
 }
 
-/** The posts, jobs or links of this page. The collection has all of them. */
+/** The posts, jobs, links or results of this page. The collection has all of them. */
 function EntriesSection({
   host,
   found: { address, entries },

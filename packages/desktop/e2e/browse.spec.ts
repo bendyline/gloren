@@ -61,6 +61,15 @@ test('goes back and forward, as far as the new tab it started from', async () =>
   await expect(button('Forward')).toBeDisabled();
 });
 
+test('goes home by the logo, and back to the page from there', async () => {
+  await button('Gloren home').click();
+  await expect.poll(active).toMatchObject({ internal: 'newtab', canGoBack: true });
+  await expect(gloren.ui.getByRole('combobox', { name: 'Address and search' })).toBeFocused();
+  await expect(gloren.ui.getByRole('tab')).toHaveCount(1);
+  await button('Back').click();
+  await expect.poll(active).toMatchObject({ title: 'Next', internal: null });
+});
+
 test('shows how a load goes on, and stops it', async () => {
   await gloren.go(`${site.host}/slow`);
   const progress = gloren.ui.getByRole('progressbar', { name: 'Page load' });
@@ -265,6 +274,7 @@ test('zooms', async () => {
     }, label);
   await zoom('Zoom in');
   await expect(gloren.ui.locator('.gl-zoom')).toHaveText('110%');
+  await expect(gloren.ui.locator('.gl-zoom')).toHaveAttribute('title', /(Ctrl|Cmd)\+0 resets it/);
   await zoom('Actual size');
   await expect(gloren.ui.locator('.gl-zoom')).toHaveCount(0);
 });

@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "site": "google.com",
+  "entries": {
+    "examples": [],
+    "finds": [
+      {
+        "kind": "result",
+        "pages": ["/search"],
+        "list": "part",
+        "item": ":is(#rso, #botstuff) :is(.tF2Cxc, .vt6azd.asEBEc):not(:is(.tF2Cxc, .vt6azd.asEBEc) *, .related-question-pair *)",
+        "id": [
+          {
+            "at": "a[href^='/url?']:has(h3)",
+            "attribute": "href",
+            "parameter": "url"
+          },
+          {
+            "at": "a:has(h3)",
+            "attribute": "href"
+          }
+        ],
+        "fields": {
+          "url": [
+            {
+              "at": "a[href^='/url?']:has(h3)",
+              "attribute": "href",
+              "parameter": "url"
+            },
+            {
+              "at": "a:has(h3)",
+              "attribute": "href"
+            }
+          ],
+          "title": "a h3",
+          "name": ".VuuXrf",
+          "text": [
+            {
+              "at": ".VwiC3b",
+              "without": "a[href*='#:~:text=']"
+            },
+            "[data-sncf='1']"
+          ]
+        },
+        "beside": [
+          {
+            "kind": "answer",
+            "item": "#m-x-content",
+            "id": {
+              "from": "address",
+              "parameter": "q"
+            },
+            "fields": {
+              "url": {
+                "from": "address"
+              },
+              "title": {
+                "from": "address",
+                "parameter": "q"
+              },
+              "text": [
+                {
+                  "at": "[data-container-id='main-col']",
+                  "without": "button, [jsname='HtgYJd'], .WTfRgd, .wJwe6c"
+                },
+                {
+                  "at": "[data-rl]",
+                  "without": "button, [jsname='HtgYJd'], .WTfRgd, .wJwe6c"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,11 +1,15 @@
-import type { GlorenHost, NotebookState, PageNote, TabState } from '@bendyline/gloren';
+import {
+  type GlorenHost,
+  NO_NOTEBOOK,
+  type NotebookState,
+  type PageNote,
+  type TabState,
+} from '@bendyline/gloren';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconButton } from './icons.tsx';
 import { NotebookTrouble, PageNoteCard } from './note-parts.tsx';
 import { useData } from './use-data.ts';
 import { TextButton } from './versions.tsx';
-
-const NO_NOTEBOOK: NotebookState = { folder: '', notes: 0, waiting: 0, problem: null };
 
 export const useNotebook = (host: GlorenHost): NotebookState =>
   useData(

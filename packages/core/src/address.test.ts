@@ -110,6 +110,8 @@ describe('pageAddress', () => {
       expect(pageAddress(same)).toBe(page);
     }
     expect(pageAddress('https://example.com/?gclid=1')).toBe('https://example.com/');
+    // Google adds another one to a result at every search.
+    expect(pageAddress('https://example.com/?srsltid=AfmBOo')).toBe('https://example.com/');
   });
 
   it('is another one for what shows something else', () => {

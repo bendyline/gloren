@@ -12,7 +12,7 @@ import {
   isWebUrl,
   pageAddress,
 } from '@bendyline/gloren';
-import type { FoundEntries } from './entry-rules.ts';
+import type { EntryList, FoundEntries } from './entry-rules.ts';
 
 /**
  * `entries` has each thing once, however many pages it was on. `sightings` has
@@ -157,7 +157,30 @@ export class EntryTable {
     at: number,
     gone: readonly string[] = [],
   ): number {
-    const { site, kind, entries, complete } = found;
+    const { site, kind, complete } = found;
+    // What is beside the list comes last, and so first among the latest finds.
+    const added = [found, ...found.beside]
+      .map((list) => this.#add(page, source, site, list, at))
+      .reduce((all, count) => all + count, 0);
+    if (complete) {
+      this.#db
+        .prepare(
+          `UPDATE sightings SET gone_at = ?
+           WHERE page = ? AND source = ? AND last_at < ? AND gone_at IS NULL
+             AND entry IN (SELECT id FROM entries WHERE site = ? AND kind = ?)`,
+        )
+        .run(at, page, source, at, site, kind);
+    }
+    const leave = this.#db.prepare(
+      `UPDATE sightings SET gone_at = ? WHERE page = ? AND source = ? AND gone_at IS NULL
+         AND entry = (SELECT id FROM entries WHERE site = ? AND kind = ? AND key = ?)`,
+    );
+    for (const key of complete ? [] : gone) leave.run(at, page, source, site, kind, key);
+    return added;
+  }
+
+  #add(page: number, source: Source, site: string, list: EntryList, at: number): number {
+    const { kind, entries } = list;
     const known = this.#db.prepare(
       'SELECT id FROM entries WHERE site = ? AND kind = ? AND key = ?',
     );
@@ -186,19 +209,6 @@ export class EntryTable {
         : Number(add.run(site, kind, key, said, at, at).lastInsertRowid);
       see.run(page, source, id, at, at);
     }
-    if (complete) {
-      this.#db
-        .prepare(
-          `UPDATE sightings SET gone_at = ?
-           WHERE page = ? AND source = ? AND last_at < ? AND gone_at IS NULL`,
-        )
-        .run(at, page, source, at);
-    }
-    const leave = this.#db.prepare(
-      `UPDATE sightings SET gone_at = ? WHERE page = ? AND source = ? AND gone_at IS NULL
-         AND entry = (SELECT id FROM entries WHERE site = ? AND kind = ? AND key = ?)`,
-    );
-    for (const key of complete ? [] : gone) leave.run(at, page, source, site, kind, key);
     return added;
   }
 

@@ -59,7 +59,7 @@ function useEntryPicture(
   return picture;
 }
 
-/** A post, a job or a link: what it says, or how it looked on its page. It leads there. */
+/** A post, a job, a link and so on: what it says, or how it looked on its page. It leads there. */
 export function EntryCard({
   host,
   entry,
@@ -88,11 +88,13 @@ export function EntryCard({
   const name = author && (kind === 'post' ? `@${author}` : author);
   const by = own ? `You, ${name}` : name;
   const words = entryWords(entry);
-  const from = url && kind === 'link' ? hostOf(url) : null;
+  const from = url && (kind === 'link' || kind === 'result') ? hostOf(url) : null;
   const about = {
     post: [field('name')],
     job: [field('place'), field('team'), field('company')],
     link: [from],
+    result: [from, field('name')],
+    answer: [`AI, asked for “${field('title')}”`],
   }[kind];
   const details = [
     ...about,
@@ -112,6 +114,9 @@ export function EntryCard({
         </PageLink>
       ) : (
         <p className={className}>{shown}</p>
+      )}
+      {kind === 'result' && !picture && field('text') && (
+        <p className="gl-entry-snippet">{field('text')}</p>
       )}
       {changes.map((change) => (
         <Changed key={change.name} entry={entry} change={change} />

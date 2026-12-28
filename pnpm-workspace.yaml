@@ -26,8 +26,14 @@ allowBuilds:
   # Fetches its binary on first use and checks it against the checksums in the package.
   "electron": false
   "esbuild": true
+  # Would fetch CUDA for Linux. Gezel compares texts on the processor.
+  "onnxruntime-node": false
+  # Would only build what its own packages already bring.
+  "sharp": false
 
 overrides:
   # squisq narrows its rule for colons, and does not know the one of 3.2. Notes would say `10\:30`.
   # squisq after 2.15.2 knows it, so this can go then.
   mdast-util-directive: 3.1.0
+  # 145 MB for browsers. What transformers.js needs of it in Node is in its own file.
+  "@huggingface/transformers>onnxruntime-web": "-"

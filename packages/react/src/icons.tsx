@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 
+const HORIZON = 'M2.5 14.5h15';
 const PATHS = {
+  /** The logo in one color, to be filled. Without the gap, sun and horizon would look like a hat. */
+  gloren: 'M2 14.5h16M5 11.1a5 5 0 0 1 10 0z',
   back: 'M12.5 4.5 7 10l5.5 5.5',
   forward: 'M7.5 4.5 13 10l-5.5 5.5',
   reload: 'M15.5 10a5.5 5.5 0 1 1-1.7-4M14 2.8V6h-3.2',
@@ -23,6 +26,7 @@ const PATHS = {
   toolbox: 'M3 8h14v8H3zM7.5 8V5h5v3M3 11.5h14M10 10.3v2.4',
   minus: 'M4.5 10h11',
   print: 'M6 7V3.5h8V7M6 14H4V7.5h12V14h-2M6.5 11.5h7v5h-7z',
+  folder: 'M3 5.5h5l1.5 2H17v8.5H3z',
   save: 'M4.5 3.5H13L15.5 6v10.5h-11zM7 3.5V7h5V3.5M7 16.5v-5h6v5',
   copy: 'M7.5 7.5h8v9h-8zM12.5 7.5v-4h-8v9h3',
   expand: 'M4 7.5V4h3.5M12.5 4H16v3.5M16 12.5V16h-3.5M7.5 16H4v-3.5',
@@ -37,7 +41,13 @@ const PATHS = {
   reopen: 'M7.5 4.5 4 8l3.5 3.5M4 8h7.5a4 4 0 0 1 0 8H8',
   trash: 'M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l.8 11h7.4l.8-11',
   notebook: 'M5.5 3.5h10v13h-10zM5.5 6.5h-2M5.5 10h-2M5.5 13.5h-2M8.5 7h4M8.5 10h4',
-  dawn: 'M2.5 14.5h15M5 14.5a5 5 0 0 1 10 0M10 4v2.5M3.9 7.4l1.7 1.7M16.1 7.4l-1.7 1.7',
+  like: 'M10 16.2 4.5 10.8a3.4 3.4 0 0 1 4.8-4.8l.7.7.7-.7a3.4 3.4 0 0 1 4.8 4.8z',
+  repost:
+    'M5.5 12.5v-5a2 2 0 0 1 2-2H12M3.3 10.3l2.2 2.4 2.2-2.4M14.5 7.5v5a2 2 0 0 1-2 2H8M16.7 9.7l-2.2-2.4-2.2 2.4',
+  reply: 'M4 5.5h12v8h-6l-3 3v-3H4z',
+  check: 'm4.5 10.5 3.5 3.5 7.5-8',
+  pen: 'M4.5 15.5l.7-3L13 4.7l2.3 2.3-7.8 7.8zM11.5 6.2l2.3 2.3',
+  dawn: `${HORIZON}M5 14.5a5 5 0 0 1 10 0M10 4v2.5M3.9 7.4l1.7 1.7M16.1 7.4l-1.7 1.7`,
 } as const;
 export type IconName = keyof typeof PATHS;
 
@@ -45,6 +55,21 @@ export function Icon({ name, filled = false }: { name: IconName; filled?: boolea
   return (
     <svg className="gl-icon" viewBox="0 0 20 20" aria-hidden="true">
       <path d={PATHS[name]} fill={filled ? 'currentColor' : 'none'} />
+    </svg>
+  );
+}
+
+/** The icon `dawn` while something goes on: the sun comes up, shines, and begins again. */
+export function Sunrise() {
+  return (
+    <svg className="gl-icon gl-sunrise" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      {/* It ends at the horizon, so that nobody sees the sun below it. */}
+      <svg width="20" height="14.5" aria-hidden="true">
+        <circle className="gl-sun" cx="10" cy="14.5" r="5" />
+      </svg>
+      {/* Three rays, each with a length of 1, so that all three grow from the sun at once. */}
+      <path className="gl-rays" pathLength="3" d="M10 6.5V4M5.6 9.1 3.9 7.4M14.4 9.1l1.7-1.7" />
+      <path d={HORIZON} />
     </svg>
   );
 }
@@ -64,6 +89,7 @@ export function IconButton({
   filled = false,
   pressed,
   disabled = false,
+  icon = <Icon name={name} filled={filled} />,
   onClick,
   children,
 }: {
@@ -72,6 +98,8 @@ export function IconButton({
   filled?: boolean;
   pressed?: boolean;
   disabled?: boolean;
+  /** In place of the one with this name, such as while it moves. */
+  icon?: ReactNode;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children?: ReactNode;
 }) {
@@ -85,7 +113,7 @@ export function IconButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <Icon name={name} filled={filled} />
+      {icon}
       {children}
     </button>
   );

@@ -8,7 +8,7 @@ import {
   splitFrontmatterBlock,
   stringifyMarkdown,
 } from '@bendyline/squisq/markdown';
-import { hash } from './note-names.ts';
+import { hash, startOfDay } from './note-names.ts';
 
 // The file of a note. It has a few facts at the top, then what the person wrote, then a line that
 // ends that, and then what others wrote. The person may change it with any program, so nothing
@@ -42,6 +42,11 @@ export interface NoteText {
   readonly own: string;
   /** Markdown that others wrote. Null when there is none. */
   readonly saved: string | null;
+  /**
+   * It is from somewhere, and has no line after which others wrote. That is how other programs save a
+   * page, so none of `own` counts as words of the person.
+   */
+  readonly isClipping: boolean;
 }
 
 /** What a new note begins with. */
@@ -101,7 +106,9 @@ export function placeOf({ id, kind, title, author, publishedAt }: NewNote): stri
   const [site = '', , ...rest] = id.split('/');
   const name = rest.join(' ');
   // Two ids can lose their difference here, as when they are only told apart by capital letters.
-  const safe = /^[a-z0-9_-]{1,60}$/.test(name) ? name : `${fileStem(name, 40)} ${hash(id, 6)}`;
+  const isSafe = /^[a-z0-9_-]{1,60}$/.test(name) && !RESERVED.test(name);
+  const safe = isSafe ? name : `${fileStem(name, 40)} ${hash(id, 6)}`;
+  if (kind === 'person') return `people/${fileStem(site) || 'site'}/${safe.trim()}.md`;
   const day = publishedAt ? new Date(publishedAt).toISOString().slice(0, 10) : '';
   const says = kind === 'post' ? [day, fileStem(author ?? '', 40)] : [fileStem(title)];
   const stem = [...says, `(${safe.trim()})`].filter(Boolean).join(' ');
@@ -122,7 +129,8 @@ const textOrNull = (value: unknown): string | null =>
 function timeOrNull(value: unknown): number | null {
   const text = textOrNull(value);
   if (!text || !/^\d{4}-\d{2}-\d{2}/.test(text)) return null;
-  const at = Date.parse(text);
+  const day = startOfDay(text);
+  const at = Number.isNaN(day) ? Date.parse(text) : day;
   return Number.isNaN(at) ? null : at;
 }
 
@@ -186,7 +194,8 @@ export function readNote(file: string): NoteText {
   const { frontmatter } = splitFrontmatterBlock(head);
   const facts = (frontmatter && parseFrontmatter(frontmatter)) || {};
   const kind = NOTE_KINDS.find((known) => known === facts.kind) ?? 'note';
-  const source = textOrNull(facts.source);
+  const from = textOrNull(facts.source);
+  const source = from && isWebUrl(from) ? from : null;
   const id = textOrNull(facts.id);
   const known = textOrNull(facts.title);
   const said = HEADING.exec(heading)?.[1]?.trim();
@@ -195,11 +204,12 @@ export function readNote(file: string): NoteText {
     kind,
     // The heading is the person's to change. Where they did not, what it was made from is exact.
     title: said && (!known || headingOf(known) !== `# ${said}`) ? headingText(said) : known,
-    source: source && isWebUrl(source) ? source : null,
+    source,
     author: textOrNull(facts.author),
     name: textOrNull(facts.name),
     to: textOrNull(facts.to),
-    publishedAt: timeOrNull(facts.published),
+    // A blog calls it `date`.
+    publishedAt: timeOrNull(facts.published) ?? timeOrNull(facts.date),
     createdAt: timeOrNull(facts.created),
     rememberedAt: timeOrNull(facts.remembered),
     likedAt: timeOrNull(facts.liked),
@@ -207,6 +217,7 @@ export function readNote(file: string): NoteText {
     tags: tagsOf(facts.tags),
     own: own.trim(),
     saved: withoutMarker(theirs) || null,
+    isClipping: source !== null && theirs === '',
   };
 }
 
@@ -283,11 +294,14 @@ export function editNote(file: string, edit: NoteEdit): string {
   const changed = Object.entries(facts).filter(([, value]) => value !== undefined);
   if (changed.length > 0) text = setFrontmatterValues(text, Object.fromEntries(changed));
 
+  const title = edit.title === undefined ? null : oneLine(edit.title) || 'Untitled';
+  // As in a blog, where a heading of its own would show the title twice.
+  const isAmongFacts = title !== null && !partsOf(text).heading && readNote(text).title !== null;
+  if (isAmongFacts) text = setFrontmatterValues(text, { title });
+
   const parts = partsOf(text);
   let next = parts;
-  if (edit.title !== undefined) {
-    next = { ...next, heading: headingOf(oneLine(edit.title) || 'Untitled') };
-  }
+  if (title !== null && !isAmongFacts) next = { ...next, heading: headingOf(title) };
   if (edit.own !== undefined) next = { ...next, own: edit.own.replace(/\r\n?/g, '\n') };
   if (edit.saved && !withoutMarker(parts.theirs)) {
     const theirs = parts.theirs.trim() || MARKER;
@@ -298,6 +312,9 @@ export function editNote(file: string, edit: NoteEdit): string {
   return start + (lines === '\n' ? text : text.replace(/\n/g, lines));
 }
 
+/** The texts below from before, as hashes. Where nobody changed one, the new one takes its place. */
+export const FORMER_ABOUTS: ReadonlySet<string> = new Set(['28cf411ff24b15df']);
+
 /** For whoever finds the folder, which may well be a model. */
 export const ABOUT_THIS_NOTEBOOK = `# Notebook
 
@@ -307,12 +324,14 @@ Markdown. Change, move and rename the files with any program as you like: Gloren
 \`\`\`text
 posts/<site>/    posts that the person liked
 pages/<site>/    pages that they remembered
+people/<site>/   others, who wrote these posts
 notes/           notes of their own
 pictures/        pictures that the notes show, each once
 \`\`\`
 
 Every note begins with a few facts. \`id\` is how Gloren knows it again, so leave that as it is. \`source\` is where it is from,
-and \`remembered\`, \`liked\` and \`unliked\` say when the person did that. \`tags\` are theirs.
+and \`remembered\`, \`liked\` and \`unliked\` say when the person did that. \`tags\` are theirs. \`author\` is the name of whoever
+wrote it. The note about them has the same \`author\`.
 
 Below the facts is a heading, and then **what the person wrote**. It ends at this line:
 

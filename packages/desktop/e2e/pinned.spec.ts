@@ -142,3 +142,67 @@ test('a pinned tab comes back pinned, reopened or in the next run', async () => 
   await pick('C', 'Unpin');
   await expect.poll(lists).toEqual([['A'], ['C', 'B']]);
 });
+
+test('a pinned page stays when another address is typed over its own', async () => {
+  await tab('A').click();
+  const page = await gloren.page(`${site.url}/A`);
+  await gloren.go(`${site.host}/D`);
+  await expect.poll(lists).toEqual([['A'], ['C', 'B', 'D']]);
+  await expect(tab('D')).toHaveAttribute('aria-selected', 'true');
+  expect(page.url()).toBe(`${site.url}/A`);
+
+  // Its own address loads it again, where it is.
+  await tab('A').click();
+  const loaded = page.waitForEvent('load');
+  await gloren.go(`${site.url}/A`);
+  await loaded;
+  await expect(tab('A')).toHaveAttribute('aria-selected', 'true');
+  expect(await lists()).toEqual([['A'], ['C', 'B', 'D']]);
+
+  // The way home is another page, too.
+  await button('Gloren home').click();
+  await expect.poll(lists).toEqual([['A'], ['C', 'B', 'D', 'New tab']]);
+  await expect(tab('New tab')).toHaveAttribute('aria-selected', 'true');
+  await button('Close New tab').click();
+  await tab('A').click();
+});
+
+test('the pin is off on another page, which can be pinned, too', async () => {
+  const pin = () => button('Pin this page');
+  const unpin = () => button('Unpin this page');
+  const others = ['C', 'B', 'D'];
+  const page = await gloren.page(`${site.url}/A`);
+  // Another place on the same page changes nothing.
+  await page.evaluate(() => location.assign('#further'));
+  await expect.poll(async () => (await gloren.state()).tabs[0]?.url).toBe(`${site.url}/A#further`);
+  await expect(unpin()).toHaveAttribute('aria-pressed', 'true');
+
+  await page.evaluate(() => location.assign('/next'));
+  await expect(tab('Next')).toBeVisible();
+  await expect(pin()).toHaveAttribute('aria-pressed', 'false');
+  expect(await lists()).toEqual([['Next'], others]);
+  await button('Back').click();
+  await expect(unpin()).toBeVisible();
+  await button('Forward').click();
+  await expect(pin()).toBeVisible();
+
+  // After a restart it is at its own page again. Where the person was is a step forward.
+  await gloren.close();
+  gloren = await launch(folder);
+  await expect(tab('A')).toHaveAttribute('aria-selected', 'true');
+  expect(await lists()).toEqual([['A'], others]);
+  await expect(unpin()).toBeVisible();
+  await button('Forward').click();
+  await expect(tab('Next')).toHaveAttribute('aria-selected', 'true');
+  await expect(pin()).toBeVisible();
+  await pin().click();
+  await expect.poll(lists).toEqual([['A', 'Next'], others]);
+  await expect(tab('Next')).toHaveAttribute('aria-selected', 'true');
+  await expect(unpin()).toBeVisible();
+  await tab('A').click();
+  await gloren.page(`${site.url}/A`);
+  await expect(unpin()).toBeVisible();
+
+  await unpin().click();
+  await expect.poll(lists).toEqual([['Next'], ['A', ...others]]);
+});

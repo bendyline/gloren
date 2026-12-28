@@ -143,10 +143,15 @@ export interface PagesFound {
 export interface NoteLookup extends PageLookup {
   readonly kind: NoteKind | null;
   readonly tag: string | null;
+  /** Who wrote it, as in an address or as people see it. */
+  readonly author: string | null;
 }
 
 export interface FoundNote
-  extends Omit<NoteHead, 'own' | 'saved' | 'picture' | 'file' | 'copies' | 'site'> {
+  extends Omit<
+    NoteHead,
+    'own' | 'saved' | 'picture' | 'file' | 'copies' | 'site' | 'person' | 'face'
+  > {
   /** Parts of what the person wrote, and of what others did. Markdown. */
   readonly own: readonly string[];
   readonly saved: readonly string[];

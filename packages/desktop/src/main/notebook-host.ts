@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type {
+  FoundNote,
   FoundNotes,
   Note,
   NoteChanged,
@@ -10,20 +12,53 @@ import type {
   NotebookState,
   NotesFound,
 } from '@bendyline/gloren';
+import { z } from 'zod';
 import { IndexThread } from './index-thread.ts';
+import type { Meaning } from './meaning.ts';
 import type { Content, LoadedPicture } from './note-content.ts';
 import type { NewNote, NoteEdit } from './note-file.ts';
 import { pageNoteId } from './note-names.ts';
-import type { RememberedPage } from './notebook-index.ts';
-import type { Chosen, NotebookPlace, Removal } from './notebook.ts';
+import type {
+  DraftSources,
+  LearntPart,
+  PartToRead,
+  PostToRelate,
+  RelatedNotes,
+  RememberedPage,
+} from './notebook-index.ts';
+import { NotebookReader } from './notebook-reader.ts';
+import type {
+  AddedFolder,
+  Chosen,
+  NotebookPlace,
+  NotebookThreadState,
+  Removal,
+} from './notebook.ts';
 import { removeDatabase } from './page-search.ts';
 import type { ProfileStore } from './store.ts';
+import type { TextModel } from './text-model.ts';
+
+export interface Related {
+  readonly posts: readonly RelatedNotes[];
+  readonly tags: readonly string[];
+}
 
 /** What `notebook-thread.ts` does. */
 export type NotebookRequest =
   | { readonly kind: 'look' | 'close' }
-  | { readonly kind: 'find'; readonly query: NoteQuery }
-  | { readonly kind: 'look-up'; readonly query: NoteLookup }
+  | { readonly kind: 'find'; readonly query: NoteQuery; readonly meaning: Meaning | null }
+  | { readonly kind: 'look-up'; readonly query: NoteLookup; readonly meaning: Meaning | null }
+  | { readonly kind: 'related'; readonly posts: readonly PostToRelate[] }
+  | {
+      readonly kind: 'sources';
+      readonly text: string;
+      readonly from: DraftSources;
+      readonly meaning: Meaning | null;
+    }
+  | { readonly kind: 'unread'; readonly most: number }
+  | { readonly kind: 'learn'; readonly parts: readonly LearntPart[] }
+  | { readonly kind: 'set-added'; readonly folders: readonly AddedFolder[] }
+  | { readonly kind: 'inspect-to-add' | 'begin' | 'folder-path'; readonly folder: string }
   | { readonly kind: 'get' | 'removal'; readonly id: string }
   | { readonly kind: 'of-page'; readonly address: string }
   | { readonly kind: 'path'; readonly id: string | null }
@@ -44,7 +79,9 @@ export type NotebookRequest =
   | { readonly kind: 'use'; readonly folder: string; readonly isUsual: boolean };
 
 export interface NotebookNews {
-  readonly state: NotebookState;
+  readonly state: NotebookThreadState;
+  /** How many parts the notes have, and how many of them were read for what they mean. */
+  readonly meanings: { readonly total: number; readonly read: number };
   /** Another number means that something in the notebook is different. */
   readonly changes: number;
   /** All pages that the person remembered, when that is another list than before. */
@@ -61,11 +98,30 @@ const LOOSE_AFTER_MS = 60_000;
 /** Where the person's notebook is, if they chose another folder than the usual one. */
 const FOLDER_FACT = 'notebook-folder';
 
+/** Folders from elsewhere, and what may go into drafts. In the profile, for other computers have other ones. */
+const ADDED_FACT = 'notebook-added';
+const AddedSchema = z.object({
+  notesInDrafts: z.boolean(),
+  folders: z.array(
+    z.object({
+      id: z.string().regex(/^\/[^/]+$/),
+      name: z.string(),
+      path: z.string(),
+      inDrafts: z.boolean(),
+    }),
+  ),
+});
+type Added = z.infer<typeof AddedSchema>;
+
 /** Where Gloren keeps what is the person's, and not only for itself: `$GLOREN_HOME` or `~/.gloren`. */
 export function glorenHome(env: NodeJS.ProcessEnv = process.env): string {
   const wanted = env.GLOREN_HOME;
   return wanted && isAbsolute(wanted) ? wanted : join(homedir(), '.gloren');
 }
+
+/** How long to wait for what a question means: the person types and looks at the list, a model does not. */
+const FOR_PERSON_MS = 1_500;
+const FOR_AI_MS = 5_000;
 
 const threadFor = (place: NotebookPlace): Worker =>
   new Worker(new URL('./notebook-thread.js', import.meta.url), { workerData: place });
@@ -75,6 +131,8 @@ interface Options {
   /** The file of the index. */
   readonly index: string;
   readonly home: string;
+  /** For what texts mean. The person has to turn it on. */
+  readonly model: TextModel;
   /** Move a file or a folder to the recycle bin. */
   trash(path: string): Promise<void>;
   /** Something in the notebook is different, or its state. */
@@ -89,38 +147,78 @@ interface Options {
 export class NotebookHost {
   readonly #options: Options;
   readonly #thread: IndexThread<NotebookRequest, NotebookNews>;
-  #state: NotebookState;
+  readonly #reader: NotebookReader;
+  #state: NotebookThreadState;
+  #added: Added;
+  #meanings: NotebookNews['meanings'] = { total: 0, read: 0 };
+  #changes = 0;
   #told = '';
 
   constructor(options: Options) {
     this.#options = options;
-    const { index, newThread = threadFor, changed } = options;
-    this.#state = { folder: this.#place.folder, notes: 0, waiting: 0, problem: null };
+    const { store, index, model, newThread = threadFor, changed } = options;
+    const added = AddedSchema.safeParse(store.getFact(ADDED_FACT));
+    this.#added = added.success ? added.data : { notesInDrafts: false, folders: [] };
+    this.#state = {
+      ...{ folder: this.#place.folder, notes: 0, waiting: 0, problem: null },
+      folders: this.#added.folders.map((folder) => ({ ...folder, notes: 0, problem: null })),
+    };
     this.#thread = new IndexThread({
       name: 'notebook',
       isOff: 'The notebook cannot be used now. Start Gloren again.',
       newThread: () => newThread(this.#place),
       startOver: () => removeDatabase(index),
-      onNews: ({ state, changes, remembered }) => {
+      onNews: ({ state, meanings, changes, remembered }) => {
         this.#state = state;
-        const isNew = remembered !== null && this.#mirror(remembered);
-        const mark = JSON.stringify([state, changes]);
-        if (!isNew && mark === this.#told) return;
-        this.#told = mark;
-        changed();
+        this.#meanings = meanings;
+        this.#changes = changes;
+        this.#tell(remembered !== null && this.#mirror(remembered));
+        this.#reader.wake();
       },
     });
+    const meanings = () => this.#meanings;
+    this.#reader = new NotebookReader({
+      ...{ store, model, changed: () => this.#tell(), late: changed },
+      notes: {
+        get meanings() {
+          return meanings();
+        },
+        unread: (most) => this.#thread.ask({ kind: 'unread', most }) as Promise<PartToRead[]>,
+        learn: (parts) => this.#thread.ask({ kind: 'learn', parts }),
+      },
+    });
+  }
+
+  /** Say that something is different, if it is. */
+  #tell(isNew = false): void {
+    const mark = JSON.stringify([this.#state, this.#changes, this.#reader.state]);
+    if (!isNew && mark === this.#told) return;
+    this.#told = mark;
+    this.#options.changed();
   }
 
   get #place(): NotebookPlace {
     const { store, index, home } = this.#options;
     const chosen = store.getFact(FOLDER_FACT);
     const isUsual = typeof chosen !== 'string' || !isAbsolute(chosen);
-    return { folder: isUsual ? join(home, 'notebook') : chosen, isUsual, index };
+    return {
+      ...{ folder: isUsual ? join(home, 'notebook') : chosen, isUsual, index },
+      added: this.#added.folders,
+    };
   }
 
   get state(): NotebookState {
-    return this.#state;
+    const { folders, notesInDrafts } = this.#added;
+    const known = new Map(this.#state.folders.map((folder) => [folder.id, folder]));
+    return {
+      ...this.#state,
+      folders: folders.map((folder) => {
+        const { notes = 0, problem = null } = known.get(folder.id) ?? {};
+        return { ...folder, notes, problem };
+      }),
+      notesInDrafts,
+      meaning: this.#reader.state,
+    };
   }
 
   start(): void {
@@ -128,6 +226,7 @@ export class NotebookHost {
   }
 
   close(): Promise<void> {
+    this.#reader.close();
     return this.#thread.close({ kind: 'close' });
   }
 
@@ -168,12 +267,56 @@ export class NotebookHost {
 
   // Notes
 
-  find(query: NoteQuery): Promise<NotesFound> {
-    return this.#thread.ask({ kind: 'find', query }) as Promise<NotesFound>;
+  /** Whether to look for what notes mean, too. For that, a model on this computer reads all of them. */
+  useMeaning(on: boolean): void {
+    this.#reader.turn(on);
   }
 
-  lookUp(query: NoteLookup): Promise<Omit<FoundNotes, 'keeping'>> {
-    return this.#thread.ask({ kind: 'look-up', query }) as Promise<Omit<FoundNotes, 'keeping'>>;
+  async #meaningOf(text: string, withinMs: number): Promise<Meaning | null> {
+    const [meaning = null] = await this.#reader.of([text], withinMs);
+    return meaning;
+  }
+
+  async find(query: NoteQuery): Promise<NotesFound> {
+    const meaning = await this.#meaningOf(query.search, FOR_PERSON_MS);
+    return this.#thread.ask({ kind: 'find', query, meaning }) as Promise<NotesFound>;
+  }
+
+  async lookUp(query: NoteLookup): Promise<Omit<FoundNotes, 'keeping'>> {
+    const meaning = await this.#meaningOf(query.words, FOR_AI_MS);
+    const found = this.#thread.ask({ kind: 'look-up', query, meaning });
+    return found as Promise<Omit<FoundNotes, 'keeping'>>;
+  }
+
+  /** What it has about posts on a page, for each of them, and the tags that the person uses most. */
+  async related(posts: readonly Omit<PostToRelate, 'meaning'>[]): Promise<Related> {
+    const texts = posts.map(({ text }) => text);
+    const meanings = await this.#reader.of(texts, FOR_AI_MS);
+    const all = posts.map((post, index) => ({ ...post, meaning: meanings[index] ?? null }));
+    return this.#thread.ask({ kind: 'related', posts: all }) as Promise<Related>;
+  }
+
+  /** What the person wrote on a subject, from where they let it go into drafts. */
+  async sources(text: string): Promise<readonly FoundNote[]> {
+    const allowed = (): DraftSources => {
+      const { folders, notesInDrafts: notes } = this.#added;
+      return { folders: folders.filter(({ inDrafts }) => inDrafts).map(({ id }) => id), notes };
+    };
+    const isNone = ({ folders, notes }: DraftSources) => !notes && folders.length === 0;
+    if (isNone(allowed())) return [];
+    const meaning = await this.#meaningOf(text, FOR_AI_MS);
+    // The person may have taken it back meanwhile.
+    const from = allowed();
+    if (isNone(from)) return [];
+    const found = this.#thread.ask({ kind: 'sources', text, from, meaning });
+    return found as Promise<readonly FoundNote[]>;
+  }
+
+  /** Whether the person lets go into drafts what they wrote in this added folder, or in the notebook. */
+  isInDrafts(folder: string | null): boolean {
+    const { folders, notesInDrafts } = this.#added;
+    if (folder === null) return notesInDrafts;
+    return folders.some(({ id, inDrafts }) => id === folder && inDrafts);
   }
 
   get(id: string): Promise<Note | null> {
@@ -214,6 +357,62 @@ export class NotebookHost {
   /** The file of a note, or without one the folder. */
   pathOf(id: string | null): Promise<string | null> {
     return this.#thread.ask({ kind: 'path', id }) as Promise<string | null>;
+  }
+
+  // Folders from elsewhere
+
+  async #setAdded(added: Added): Promise<void> {
+    this.#added = added;
+    this.#options.store.setFact(ADDED_FACT, added);
+    await this.#thread.ask({ kind: 'set-added', folders: added.folders });
+    this.#options.changed();
+  }
+
+  /** How many notes are in a folder. Refuses one that cannot be added, and says why. */
+  inspectToAdd(folder: string): Promise<number> {
+    return this.#thread.ask({ kind: 'inspect-to-add', folder }) as Promise<number>;
+  }
+
+  /** Its files stay where they are. Drafts do not use them until the person says so. */
+  async addFolder(path: string): Promise<string> {
+    await this.inspectToAdd(path);
+    const { folders, notesInDrafts } = this.#added;
+    const called = basename(path) || 'Folder';
+    const names = new Set(folders.map(({ name }) => name.toLowerCase()));
+    let name = called;
+    for (let number = 2; names.has(name.toLowerCase()); number += 1) name = `${called} ${number}`;
+    const id = `/${randomBytes(4).toString('hex')}`;
+    await this.#setAdded({
+      notesInDrafts,
+      folders: [...folders, { id, name, path, inDrafts: false }],
+    });
+    return id;
+  }
+
+  removeFolder(id: string): Promise<void> {
+    const { folders, notesInDrafts } = this.#added;
+    return this.#setAdded({
+      notesInDrafts,
+      folders: folders.filter((folder) => folder.id !== id),
+    });
+  }
+
+  useInDrafts(id: string | null, inDrafts: boolean): Promise<void> {
+    const { folders, notesInDrafts } = this.#added;
+    if (id === null) return this.#setAdded({ folders, notesInDrafts: inDrafts });
+    return this.#setAdded({
+      notesInDrafts,
+      folders: folders.map((folder) => (folder.id === id ? { ...folder, inDrafts } : folder)),
+    });
+  }
+
+  /** Begin a note in an added folder, or in one below it. */
+  begin(folder: string): Promise<Note> {
+    return this.#thread.ask({ kind: 'begin', folder }) as Promise<Note>;
+  }
+
+  folderPath(folder: string): Promise<string | null> {
+    return this.#thread.ask({ kind: 'folder-path', folder }) as Promise<string | null>;
   }
 
   // Moving

@@ -45,9 +45,10 @@ export function afterKey(key: string, size: PaneSize, windowWidth: number): Pane
   return null;
 }
 
-// The toolbox
+// The toolbox, and the notebook in its place
 
-export const TOOLBOX_NARROWEST = 280;
+/** As wide as the buttons above it on Windows, so that the address can end where the page does. */
+export const TOOLBOX_NARROWEST = 312;
 const TOOLBOX_WIDEST = 640;
 /** What a double click on its edge goes back to. */
 export const TOOLBOX_USUAL = 340;

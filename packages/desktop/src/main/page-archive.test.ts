@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hashOf } from './mhtml.ts';
 import { type Copy, type Look, PageArchive } from './page-archive.ts';
@@ -315,6 +316,34 @@ describe('watching', () => {
     expect(archive.getWatches(JOBS)).toMatchObject([
       { every: 1, notify: false, checkedAt: 4000, changedAt: 3000, problem: null, failures: 0 },
     ]);
+  });
+
+  it('knows what is new since the person was there', () => {
+    archive.watch(JOBS, 'Careers', 24, true);
+    archive.recordCheck(JOBS, 1000, 'same');
+    expect(archive.unseenChange(JOBS)).toBeNull();
+    expect(archive.markSeen(JOBS, 1500)).toBe(false);
+    archive.recordCheck(JOBS, 2000, 'changed');
+    archive.recordCheck(JOBS, 3000, 'same');
+    expect(archive.unseenChange(JOBS)).toBe(2000);
+    expect(archive.markSeen(JOBS, 4000)).toBe(true);
+    expect(archive.unseenChange(JOBS)).toBeNull();
+    archive.recordCheck(JOBS, 5000, 'changed');
+    expect(archive.unseenChange(JOBS)).toBe(5000);
+    expect(archive.unseenChange('https://lamps.example/other')).toBeNull();
+  });
+
+  it('does not call new what changed before Gloren noted that', async () => {
+    archive.watch(JOBS, 'Careers', 24, true);
+    archive.recordCheck(JOBS, 1000, 'changed');
+    await archive.close();
+    const db = new DatabaseSync(join(archive.folder, 'versions.sqlite'));
+    db.exec('ALTER TABLE watches DROP COLUMN seen_at; PRAGMA user_version = 3;');
+    db.close();
+    archive = new PageArchive(archive.folder, ROOMY);
+    expect(archive.unseenChange(JOBS)).toBeNull();
+    archive.recordCheck(JOBS, 2000, 'changed');
+    expect(archive.unseenChange(JOBS)).toBe(2000);
   });
 
   it('ends without deleting versions', async () => {

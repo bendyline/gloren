@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  type AdviceRule,
   type Bookmark,
   DEFAULT_SETTINGS,
   type Decision,
@@ -10,13 +11,17 @@ import {
   type LikesRule,
   SITE_PERMISSIONS,
   SITE_RULES,
+  type SetAside,
   type Settings,
   SettingsSchema,
   type SiteDecision,
   type SitePermission,
   type SiteRule,
   type Suggestion,
+  isEntryKind,
+  isSamePage,
   isWebUrl,
+  originOf,
   pageAddress,
 } from '@bendyline/gloren';
 import { pageNoteId } from './note-names.ts';
@@ -54,9 +59,22 @@ const MIGRATIONS = [
   // needs a note. And whether what the person likes on a site goes there, too.
   `ALTER TABLE bookmarks ADD COLUMN note TEXT;
    CREATE TABLE likes_rules (origin TEXT PRIMARY KEY, rule TEXT NOT NULL) STRICT;`,
+  // Sites on which AI may recommend by itself, or with a model elsewhere, and posts it set aside.
+  `CREATE TABLE advice_rules (
+     origin TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY (origin, rule)
+   ) STRICT;
+   CREATE TABLE set_aside (
+     id INTEGER PRIMARY KEY, site TEXT NOT NULL, kind TEXT NOT NULL, entry TEXT NOT NULL,
+     fields TEXT NOT NULL, page TEXT NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL,
+     UNIQUE (site, kind, entry)
+   ) STRICT;`,
 ];
 
+/** Before the address of a picture that stands in for an icon. */
+export const PICTURE_ICON = 'picture:';
+
 const PAGE_SIZE = 100;
+const MOST_SET_ASIDE = 500;
 type Row = Record<string, unknown>;
 
 /** `LIKE` patterns for words that must all occur, with its wildcards taken literally. */
@@ -129,9 +147,30 @@ export class ProfileStore {
   }
 
   setIcon(pageUrl: string, iconUrl: string, data: string): void {
-    this.#run('INSERT OR REPLACE INTO icons (url, data) VALUES (?, ?)', iconUrl, data);
-    this.#run('UPDATE pages SET icon_url = ? WHERE url = ?', iconUrl, pageUrl);
-    this.#run('UPDATE bookmarks SET icon_url = ? WHERE url = ?', iconUrl, pageUrl);
+    // An icon that is written into its page has no address, and can be too long for a key.
+    const key = iconUrl.startsWith('data:')
+      ? `sha256:${createHash('sha256').update(iconUrl).digest('hex')}`
+      : iconUrl;
+    this.#run('INSERT OR REPLACE INTO icons (url, data) VALUES (?, ?)', key, data);
+    this.#run('UPDATE pages SET icon_url = ? WHERE url = ?', key, pageUrl);
+    this.#run('UPDATE bookmarks SET icon_url = ? WHERE url = ?', key, pageUrl);
+  }
+
+  /** The icon of a page, or else the one that its site had last. A picture only where neither is there. */
+  getIcon(pageUrl: string): { readonly url: string; readonly data: string } | null {
+    const origin = originOf(pageUrl);
+    if (!origin) return null;
+    const row = this.#one(
+      `SELECT icons.url, icons.data FROM (
+         SELECT url, icon_url, visited_at AS at FROM pages
+         UNION ALL SELECT url, icon_url, created_at FROM bookmarks
+       ) AS known JOIN icons ON icons.url = known.icon_url
+       WHERE known.url >= ? AND known.url < ?
+       ORDER BY icons.url LIKE '${PICTURE_ICON}%', known.url = ? DESC, known.at DESC LIMIT 1`,
+      // All addresses of the site: `0` is the character after `/`.
+      ...[`${origin}/`, `${origin}0`, pageUrl],
+    );
+    return row ? { url: String(row.url), data: String(row.data) } : null;
   }
 
   getHistory(search: string, before: number | null): HistoryEntry[] {
@@ -171,6 +210,7 @@ export class ProfileStore {
 
   removeHistory(url: string): void {
     this.#run('DELETE FROM pages WHERE url = ?', url);
+    this.#run('DELETE FROM set_aside WHERE page = ?', url);
     this.#dropUnusedIcons();
   }
 
@@ -344,14 +384,72 @@ export class ProfileStore {
     else this.#run('DELETE FROM likes_rules WHERE origin = ?', origin);
   }
 
+  /** What AI may do with the posts of a site. */
+  hasAdviceRule(origin: string, rule: AdviceRule): boolean {
+    return (
+      this.#one('SELECT 1 FROM advice_rules WHERE origin = ? AND rule = ?', origin, rule) !==
+      undefined
+    );
+  }
+
+  setAdviceRule(origin: string, rule: AdviceRule, allowed: boolean): void {
+    if (allowed) this.#run('INSERT OR IGNORE INTO advice_rules VALUES (?, ?)', origin, rule);
+    else this.#run('DELETE FROM advice_rules WHERE origin = ? AND rule = ?', origin, rule);
+  }
+
   getSiteRules(): SiteRule[] {
     return this.#all(
       `SELECT origin, rule FROM keep_rules UNION ALL SELECT origin, rule FROM likes_rules
-       UNION ALL SELECT origin, 'signed-in' FROM signed_in_checks ORDER BY origin, rule`,
+       UNION ALL SELECT origin, 'signed-in' FROM signed_in_checks
+       UNION ALL SELECT origin, rule FROM advice_rules ORDER BY origin, rule`,
     ).flatMap((row) => {
       const rule = SITE_RULES.find((known) => known === row.rule);
       return rule ? [{ origin: String(row.origin), rule }] : [];
     });
+  }
+
+  // Posts that AI set aside
+
+  /** `entry` is the id of the post on its site. It is there once, with the latest reason. */
+  setAside(entry: string, post: Omit<SetAside, 'id'>): void {
+    const { site, kind, fields, page, reason, at } = post;
+    this.#run(
+      `INSERT INTO set_aside (site, kind, entry, fields, page, reason, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (site, kind, entry) DO UPDATE SET
+         fields = excluded.fields, page = excluded.page, reason = excluded.reason, at = excluded.at`,
+      ...[site, kind, entry, JSON.stringify(fields), page, reason, at],
+    );
+    this.#run(
+      `DELETE FROM set_aside WHERE id NOT IN
+         (SELECT id FROM set_aside ORDER BY at DESC, id DESC LIMIT ${MOST_SET_ASIDE})`,
+    );
+  }
+
+  getSetAside(id: number | null = null): (SetAside & { readonly entry: string })[] {
+    return this.#all(
+      'SELECT * FROM set_aside WHERE ?1 IS NULL OR id = ?1 ORDER BY at DESC, id DESC',
+      id,
+    ).flatMap((row) => {
+      const kind = String(row.kind);
+      if (!isEntryKind(kind)) return [];
+      return [
+        {
+          id: Number(row.id),
+          site: String(row.site),
+          kind,
+          entry: String(row.entry),
+          fields: JSON.parse(String(row.fields)) as SetAside['fields'],
+          page: String(row.page),
+          reason: String(row.reason),
+          at: Number(row.at),
+        },
+      ];
+    });
+  }
+
+  removeSetAside(id: number): void {
+    this.#run('DELETE FROM set_aside WHERE id = ?', id);
   }
 
   // Downloads
@@ -401,10 +499,14 @@ export class ProfileStore {
     this.#db.exec(`DELETE FROM ${table}`);
     if (what === 'permissions') {
       this.#db.exec(
-        'DELETE FROM keep_rules; DELETE FROM signed_in_checks; DELETE FROM likes_rules;',
+        `DELETE FROM keep_rules; DELETE FROM signed_in_checks; DELETE FROM likes_rules;
+         DELETE FROM advice_rules;`,
       );
     }
-    if (what === 'history') this.#dropUnusedIcons();
+    if (what === 'history') {
+      this.#db.exec('DELETE FROM set_aside');
+      this.#dropUnusedIcons();
+    }
     // Otherwise the deleted rows stay readable in the file.
     this.#db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
   }
@@ -429,10 +531,17 @@ function toHistoryEntry(row: Row): HistoryEntry {
   };
 }
 
+/** The page that a person pinned. */
+export interface PinnedPage {
+  readonly url: string;
+  readonly title: string;
+}
+
 /** One tab as it is kept between runs. Form contents and scroll positions are left out. */
 export interface SavedTab {
   readonly internal: string | null;
-  readonly pinned: boolean;
+  /** Null for a tab that is not pinned. */
+  readonly pin: PinnedPage | null;
   readonly entries: readonly { readonly url: string; readonly title: string }[];
   readonly index: number;
 }
@@ -440,6 +549,13 @@ export interface SavedWindow {
   readonly tabs: readonly SavedTab[];
   readonly active: number;
   readonly bounds: { x: number; y: number; width: number; height: number } | null;
+}
+
+/** Before a pin had a page, a tab only said `pinned`. Then it is for the page that is there. */
+function pinOf(tab: unknown, current: PinnedPage): PinnedPage | null {
+  const { pin, pinned } = (tab ?? {}) as { pin?: Partial<PinnedPage> | null; pinned?: unknown };
+  if (typeof pin?.url === 'string') return { url: pin.url, title: String(pin.title ?? '') };
+  return pinned === true ? current : null;
 }
 
 /** Read what an earlier run saved. Anything unexpected is dropped, so a bad file never stops a start. */
@@ -454,10 +570,11 @@ export function parseSavedWindows(value: unknown): SavedWindow[] {
       const internal = typeof tab?.internal === 'string' ? tab.internal : null;
       if (entries.length === 0 && !internal) return [];
       const index = Math.min(Math.max(0, Number(tab?.index) || 0), Math.max(0, entries.length - 1));
+      const url = internal ? `gloren://${internal}` : entries[index]?.url;
       return [
         {
           internal,
-          pinned: tab?.pinned === true,
+          pin: pinOf(tab, { url: url ?? '', title: String(entries[index]?.title ?? '') }),
           entries: entries.map(({ url, title }) => ({ url, title: String(title ?? '') })),
           index,
         },
@@ -469,6 +586,21 @@ export function parseSavedWindows(value: unknown): SavedWindow[] {
       : null;
     return tabs.length > 0 ? [{ tabs, active: Number(window.active) || 0, bounds }] : [];
   });
+}
+
+/**
+ * How a tab begins the next run. A pinned one shows its own page again, wherever the person went from
+ * there. That is still in its history, and mostly one step forward.
+ */
+export function atStart(tab: SavedTab): SavedTab {
+  const { pin, entries, index } = tab;
+  if (!pin || !isWebUrl(pin.url)) return tab;
+  const isPin = ({ url }: { readonly url: string }) => isSamePage(url, pin.url);
+  const before = entries.slice(0, index + 1).findLastIndex(isPin);
+  const found = before >= 0 ? before : entries.findIndex(isPin);
+  return found >= 0
+    ? { ...tab, internal: null, index: found }
+    : { ...tab, internal: null, entries: [pin, ...entries], index: 0 };
 }
 
 /** What the settings allow versions of pages to take. */

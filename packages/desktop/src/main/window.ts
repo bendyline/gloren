@@ -1,13 +1,17 @@
 import { join } from 'node:path';
 import {
+  type AdviceBrief,
   type Command,
+  type GoWhere,
   HOST_EVENT_CHANNEL,
   type HostEvent,
   INTERNAL_PAGES,
   type Insets,
   type InternalPage,
+  type Mark,
   type WindowState,
   interpretAddress,
+  isWebUrl,
   originOf,
 } from '@bendyline/gloren';
 import {
@@ -20,11 +24,12 @@ import {
   nativeTheme,
   screen,
 } from 'electron';
+import { CardLayer } from './card-layer.ts';
 import { showContextMenu, showEditMenu } from './menus.ts';
 import { RENDERER_URL, STATUS_URL } from './renderer-origin.ts';
 import { reservedCommand } from './shortcuts.ts';
 import type { Space } from './space.ts';
-import type { SavedTab, SavedWindow } from './store.ts';
+import { type SavedTab, type SavedWindow, atStart } from './store.ts';
 import { type Opening, Tab, type TabOwner, hostOf } from './tab.ts';
 
 const PRELOAD = join(import.meta.dirname, '..', 'preload', 'preload.cjs');
@@ -47,8 +52,15 @@ export interface WindowApp {
   tabsChanged(): void;
   /** The person sees this page now. */
   pageShown(tab: Tab): void;
+  unseenChange(url: string): number | null;
   /** They pressed a button or a key in it. */
   pageTouched(tab: Tab): void;
+  /** What AI recommends on a page. Null where it has nothing to recommend. */
+  advice(tab: Tab): AdviceBrief | null;
+  /** The site shows on a post what the person did to it. */
+  postMarked(window: GlorenWindow, id: string, marks: readonly Mark[]): void;
+  /** Which of the posts with a card are in the list of the page in front. */
+  postsThere(window: GlorenWindow, ids: readonly string[]): void;
   broadcast(event: HostEvent): void;
 }
 
@@ -72,6 +84,8 @@ export class GlorenWindow implements TabOwner {
   readonly ui: WebContentsView;
   readonly kind: WindowState['kind'];
   readonly space: Space;
+  /** What AI recommends, beside the posts of the page in front. */
+  readonly cards: CardLayer;
   readonly #app: WindowApp;
 
   #tabs: Tab[] = [];
@@ -85,6 +99,8 @@ export class GlorenWindow implements TabOwner {
   #status: WebContentsView | null = null;
   #sending = false;
   #closing = false;
+  /** What to keep of it, from when it began to close. */
+  #leaving: SavedWindow | null = null;
 
   constructor(host: WindowApp, { kind, space, saved, bounds }: WindowOptions) {
     this.#app = host;
@@ -133,6 +149,14 @@ export class GlorenWindow implements TabOwner {
       if (isEditable) showEditMenu(this.window);
     });
     this.ui.webContents.once('did-finish-load', () => this.window.show());
+    this.cards = new CardLayer({
+      window: this.window,
+      session: host.uiSession,
+      restack: () => this.#stack(),
+      pressed: (input) => this.pressed(input),
+      marked: (id, marks) => host.postMarked(this, id, marks),
+      there: (ids) => host.postsThere(this, ids),
+    });
 
     for (const event of ['resize', 'enter-full-screen', 'leave-full-screen'] as const) {
       this.window.on(event as 'resize', () => {
@@ -157,7 +181,7 @@ export class GlorenWindow implements TabOwner {
 
     this.#layout();
     void this.ui.webContents.loadURL(RENDERER_URL);
-    for (const tab of saved?.tabs ?? []) {
+    for (const tab of saved?.tabs.map(atStart) ?? []) {
       const internal = INTERNAL_PAGES.find((page) => page === tab.internal) ?? null;
       if (tab.entries.length > 0 || internal) this.#insert(Tab.saved(this, tab, internal), null);
     }
@@ -234,6 +258,15 @@ export class GlorenWindow implements TabOwner {
 
   dataChanged(): void {
     this.#app.broadcast({ kind: 'data' });
+    this.changed();
+  }
+
+  advice(tab: Tab): AdviceBrief | null {
+    return this.kind === 'normal' ? this.#app.advice(tab) : null;
+  }
+
+  unseenChange(url: string): number | null {
+    return this.kind === 'normal' ? this.#app.unseenChange(url) : null;
   }
 
   send(event: HostEvent): void {
@@ -265,27 +298,32 @@ export class GlorenWindow implements TabOwner {
     const { top, left, right, bottom } = this.#pageFullScreen ? NO_INSETS : this.#insets;
     // A pop-up is too small for a stage, and a page that fills the screen has none.
     const flat = this.#pageFullScreen !== null || this.kind === 'popup';
+    const stage = {
+      x: Math.round(left),
+      y: Math.round(top),
+      width: Math.max(0, width - Math.round(left) - Math.round(right)),
+      height: Math.max(0, height - Math.round(top) - Math.round(bottom)),
+    };
     for (const tab of this.#tabs) {
       if (!tab.view) continue;
       const visible = tab === this.#active && tab.showsPage;
       if (visible) {
-        tab.view.setBounds({
-          x: Math.round(left),
-          y: Math.round(top),
-          width: Math.max(0, width - Math.round(left) - Math.round(right)),
-          height: Math.max(0, height - Math.round(top) - Math.round(bottom)),
-        });
+        tab.view.setBounds(stage);
         tab.view.setBorderRadius(flat ? 0 : STAGE_RADIUS);
       }
       if (tab.view.getVisible() !== visible) tab.view.setVisible(visible);
     }
+    this.cards.setStage(flat ? null : this.pageContents, stage);
   }
 
   /** What is added last is on top. Adding a view again only moves it. */
   #stack(): void {
-    const top = this.#raised ? this.ui : this.#active?.view;
-    if (top) this.window.contentView.addChildView(top);
-    if (this.#status) this.window.contentView.addChildView(this.#status);
+    const { views } = this.cards;
+    // While the interface is raised, the page is below it already.
+    const layers = this.#raised ? [...views, this.ui] : [this.#active?.view, ...views];
+    for (const view of [...layers, this.#status]) {
+      if (view) this.window.contentView.addChildView(view);
+    }
   }
 
   attach(tab: Tab): void {
@@ -398,6 +436,24 @@ export class GlorenWindow implements TabOwner {
     else this.activate(tab);
   }
 
+  /**
+   * The form of a site with a draft in it, in a small window over this one. The person sends it there.
+   */
+  openComposer(url: string): void {
+    const { x, y, width, height } = this.window.getBounds();
+    const size = { width: Math.min(620, width), height: Math.min(640, height) };
+    const popup = this.#app.openWindow({
+      kind: 'popup',
+      space: this.space,
+      bounds: {
+        ...size,
+        x: Math.round(x + (width - size.width) / 2),
+        y: Math.round(y + (height - size.height) / 3),
+      },
+    });
+    popup.#take(Tab.untold(popup, url), null, true);
+  }
+
   adopt(options: BrowserWindowConstructorOptions, { url, place, opener }: Opening): WebContents {
     if (place === 'popup') {
       const { width, height, x, y } = options;
@@ -429,11 +485,23 @@ export class GlorenWindow implements TabOwner {
     this.changed();
   }
 
-  /** It becomes the last of the pinned tabs, or the first of the others. */
+  /**
+   * It becomes the last of the pinned tabs, or the first of the others. A pinned tab may show another
+   * page by now. To pin that one as well leaves it where it is, and brings the first one back beside it.
+   */
   setPinned(tab: Tab, pinned: boolean): void {
-    if (tab.pinned === pinned) return;
-    tab.pinned = pinned;
-    this.move(tab, pinned ? this.#tabs.length : 0);
+    const { pin } = tab;
+    if (pinned ? tab.atPin : !pin) return;
+    tab.pin = pinned ? { url: tab.url, title: tab.title } : null;
+    if (!pinned || !pin) {
+      this.move(tab, pinned ? this.#tabs.length : 0);
+      return;
+    }
+    if (isWebUrl(pin.url)) {
+      const first = Tab.saved(this, { internal: null, pin, entries: [pin], index: 0 }, null);
+      this.#put(first, this.#tabs.indexOf(tab));
+    }
+    this.changed();
   }
 
   async closeTab(tab: Tab): Promise<void> {
@@ -477,15 +545,18 @@ export class GlorenWindow implements TabOwner {
 
   // Going places
 
-  go(text: string, where: 'here' | 'new-tab'): void {
+  go(text: string, where: GoWhere): void {
     const engine = this.space.store?.getSettings().searchEngine ?? 'duckduckgo';
     const destination = interpretAddress(text, engine);
     if (!destination) return;
-    if (destination.kind === 'internal' && where === 'new-tab') {
+    if (destination.kind === 'internal' && where !== 'here') {
       this.showInternal(destination.page);
       return;
     }
-    const tab = where === 'new-tab' || !this.#active ? this.newTab() : this.#active;
+    const active = this.#active;
+    const isEmpty = active?.internal === 'newtab' && !active.pinned;
+    const stays = where === 'here' || (where === 'own-tab' && isEmpty);
+    const tab = active && stays ? active : this.newTab();
     tab.go(destination);
     if (tab.internal === null) tab.contents?.focus();
   }
@@ -549,7 +620,9 @@ export class GlorenWindow implements TabOwner {
 
   // Closing
 
+  /** What to keep for the next run. As the window closes, its tabs go one by one, and still count. */
   save(): SavedWindow | null {
+    if (this.#leaving) return this.#leaving;
     const tabs = this.#tabs.flatMap((tab) => {
       const saved = tab.save();
       return saved ? [{ tab, saved }] : [];
@@ -568,14 +641,21 @@ export class GlorenWindow implements TabOwner {
   /** Close the window, unless a page asks to stay. True once it is closed. */
   async close(): Promise<boolean> {
     if (this.#closing) return true;
+    this.#leaving = this.save();
     this.#app.tabsChanged();
     for (const tab of [...this.#tabs]) {
       // Shown first, so that the person sees which page asks.
-      if (tab.contents && !(await this.#closeForGood(tab))) return false;
+      if (tab.contents && !(await this.#closeForGood(tab))) {
+        // The window stays, with the tabs that are left.
+        this.#leaving = null;
+        this.#app.tabsChanged();
+        return false;
+      }
     }
     this.#closing = true;
     this.#app.windowClosed(this);
     this.#status?.webContents.close();
+    this.cards.close();
     this.ui.webContents.close();
     this.window.destroy();
     return true;

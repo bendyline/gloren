@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "site": "bing.com",
+  "entries": {
+    "examples": [
+      {
+        "url": "https://www.bing.com/search?q=what+is+a+fresnel+lens",
+        "least": 5
+      }
+    ],
+    "finds": [
+      {
+        "kind": "result",
+        "pages": ["/search"],
+        "list": "part",
+        "item": "#b_results > li.b_algo",
+        "id": [
+          {
+            "at": "h2 a",
+            "attribute": "href",
+            "parameter": "u",
+            "base64": "a1"
+          },
+          {
+            "at": "h2 a:not([href*='/ck/a?'])",
+            "attribute": "href"
+          }
+        ],
+        "fields": {
+          "url": [
+            {
+              "at": "h2 a",
+              "attribute": "href",
+              "parameter": "u",
+              "base64": "a1"
+            },
+            {
+              "at": "h2 a:not([href*='/ck/a?'])",
+              "attribute": "href"
+            }
+          ],
+          "title": "h2",
+          "name": ".tptt",
+          "text": [
+            {
+              "at": ".b_caption p",
+              "without": ".news_dt, .b_algoReadMore",
+              "starts": "·"
+            },
+            {
+              "at": ".b_caption p",
+              "without": ".news_dt, .b_algoReadMore"
+            },
+            "acf-text[data-variant='BodyMd']",
+            "p"
+          ]
+        },
+        "beside": [
+          {
+            "kind": "answer",
+            "item": ".b_genserp_container:not(.b_genserp_container *)",
+            "id": {
+              "from": "address",
+              "parameter": "q"
+            },
+            "fields": {
+              "url": {
+                "from": "address"
+              },
+              "title": {
+                "from": "address",
+                "parameter": "q"
+              },
+              "text": {
+                "without": "button, .gs_sup_cit, .gs_cit_cont, .gs_cit_stry_preview, .b_ts_ls_hdrtext, .b_ts_sources"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

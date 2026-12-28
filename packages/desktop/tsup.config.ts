@@ -45,9 +45,9 @@ export default defineConfig([
   },
   {
     ...shared,
-    entry: { preload: 'src/preload/preload.ts' },
+    entry: { preload: 'src/preload/preload.ts', card: 'src/preload/card.ts' },
     outDir: 'dist/preload',
-    // Sandboxed preloads must be a single CommonJS file.
+    // Each sandboxed preload must be a single CommonJS file.
     format: ['cjs'],
     splitting: false,
     outExtension: () => ({ js: '.cjs' }),

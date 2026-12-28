@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pageNoteId } from './note-names.ts';
-import { ProfileStore, parseSavedWindows } from './store.ts';
+import { PICTURE_ICON, ProfileStore, type SavedTab, atStart, parseSavedWindows } from './store.ts';
 
 let store: ProfileStore;
 beforeEach(() => {
@@ -42,6 +42,41 @@ describe('history', () => {
     expect(store.getHistory('', null)).toEqual([]);
     store.recordVisit('https://a.example/', 'A', false);
     expect(store.getHistory('', null)[0]).toMatchObject({ icon: null, visits: 1 });
+  });
+
+  it('knows the icon of a page, or else the last one of its site', () => {
+    const icon = (name: string) => `data:image/png;base64,${name}`;
+    for (const [at, path] of ['old', 'new', 'none'].entries()) {
+      store.recordVisit(`https://a.example/${path}`, path, false, at);
+    }
+    store.recordVisit('https://a.example.org/', 'Another site', false, 9);
+    store.setIcon('https://a.example/old', 'https://a.example/old.png', icon('AA'));
+    store.setIcon('https://a.example/new', 'https://a.example/new.png', icon('BB'));
+    store.setIcon('https://a.example.org/', 'https://a.example.org/i.png', icon('CC'));
+    expect(store.getIcon('https://a.example/old')?.data).toBe(icon('AA'));
+    expect(store.getIcon('https://a.example/none')?.data).toBe(icon('BB'));
+    expect(store.getIcon('https://a.example:8080/')).toBeNull();
+    expect(store.getIcon('gloren://history')).toBeNull();
+    // A picture that stands in for an icon does not take the place of one.
+    const picture = { url: `${PICTURE_ICON}https://a.example/wide.png`, data: icon('DD') };
+    store.setIcon('https://a.example/none', picture.url, picture.data);
+    expect(store.getIcon('https://a.example/none')?.data).toBe(icon('BB'));
+    store.recordVisit('https://b.example/', 'No icon', false);
+    store.setIcon('https://b.example/', picture.url, picture.data);
+    expect(store.getIcon('https://b.example/other')).toEqual(picture);
+  });
+
+  it('keeps an icon that is written into its page, once for all of its pages', () => {
+    const drawn = `data:image/svg+xml,${'x'.repeat(5000)}`;
+    for (const url of ['https://a.example/1', 'https://a.example/2']) {
+      store.recordVisit(url, '', false);
+      store.setIcon(url, drawn, drawn);
+    }
+    expect(store.getHistory('', null).map(({ icon }) => icon)).toEqual([drawn, drawn]);
+    const kept = store.getIcon('https://a.example/1');
+    expect(kept?.data).toBe(drawn);
+    expect(kept?.url.length).toBeLessThan(100);
+    expect(store.getIcon('https://a.example/2')).toEqual(kept);
   });
 
   it('names each site once among the frequent ones', () => {
@@ -170,6 +205,94 @@ it('remembers what holds for all pages of a site, until the person takes it back
   expect(store.getSiteRules()).toEqual([]);
 });
 
+describe('what AI set aside', () => {
+  const post = (at: number, more = {}) => ({
+    site: 'x.example',
+    kind: 'post' as const,
+    fields: { author: 'foobar', text: `Post of ${at}` },
+    page: 'https://x.example/home',
+    reason: 'Useful later',
+    at,
+    ...more,
+  });
+
+  it('is there once, the latest first, until the person removes it', () => {
+    store.setAside('1', post(1_000));
+    store.setAside('2', post(2_000));
+    store.setAside('1', post(3_000));
+    expect(store.getSetAside().map(({ entry, at }) => [entry, at])).toEqual([
+      ['1', 3_000],
+      ['2', 2_000],
+    ]);
+    const [latest] = store.getSetAside();
+    expect(latest).toMatchObject(post(3_000));
+    expect(store.getSetAside(latest?.id)).toEqual([latest]);
+    store.removeSetAside(latest?.id ?? 0);
+    expect(store.getSetAside().map(({ entry }) => entry)).toEqual(['2']);
+  });
+
+  it('is never more than 500', () => {
+    for (let at = 1; at <= 503; at += 1) store.setAside(String(at), post(at));
+    expect(store.getSetAside()).toHaveLength(500);
+    expect(store.getSetAside().at(-1)?.entry).toBe('4');
+  });
+
+  it('goes with the history, and with the page it was on', () => {
+    store.setAside('1', post(1_000));
+    store.setAside('2', post(1_000, { page: 'https://x.example/foobar' }));
+    store.removeHistory('https://x.example/home');
+    expect(store.getSetAside().map(({ entry }) => entry)).toEqual(['2']);
+    store.clear('history');
+    expect(store.getSetAside()).toEqual([]);
+  });
+});
+
+it('recommends by itself, and to models elsewhere, only where the person said so', () => {
+  const X = 'https://x.example';
+  expect(store.hasAdviceRule(X, 'advice')).toBe(false);
+  store.setAdviceRule(X, 'advice', true);
+  store.setAdviceRule(X, 'advice', true);
+  expect(store.hasAdviceRule(X, 'advice')).toBe(true);
+  expect(store.hasAdviceRule(X, 'advice-cloud')).toBe(false);
+  expect(store.getSiteRules()).toEqual([{ origin: X, rule: 'advice' }]);
+  store.setAdviceRule(X, 'advice-cloud', true);
+  store.setAdviceRule(X, 'advice', false);
+  expect(store.getSiteRules()).toEqual([{ origin: X, rule: 'advice-cloud' }]);
+  store.clear('permissions');
+  expect(store.getSiteRules()).toEqual([]);
+});
+
+describe('atStart', () => {
+  const at = (path: string) => ({ url: `https://a.example/${path}`, title: path });
+  const tab = (index: number, ...paths: string[]): SavedTab => ({
+    internal: null,
+    pin: at('home'),
+    entries: paths.map(at),
+    index,
+  });
+
+  it('goes back to the page that is pinned, and keeps where the person was', () => {
+    const wandered = tab(3, 'before', 'home', 'home#top', 'post', 'reply');
+    expect(atStart(wandered)).toEqual({ ...wandered, index: 2 });
+    expect(atStart(tab(0, 'before', 'home'))).toMatchObject({ index: 1 });
+    // It fell out of the history.
+    const far = atStart(tab(1, 'post', 'reply'));
+    expect(far).toEqual(tab(0, 'home', 'post', 'reply'));
+    expect(atStart(far)).toEqual(far);
+    expect(atStart({ ...tab(1, 'home', 'post'), internal: 'history' })).toEqual(
+      tab(0, 'home', 'post'),
+    );
+  });
+
+  it('leaves all others as they were', () => {
+    const others: SavedTab[] = [
+      { ...tab(1, 'home', 'post'), pin: null },
+      { internal: 'settings', pin: { url: 'gloren://settings', title: '' }, entries: [], index: 0 },
+    ];
+    expect(others.map(atStart)).toEqual(others);
+  });
+});
+
 describe('parseSavedWindows', () => {
   it('keeps web pages and built-in pages only', () => {
     const entries = [
@@ -180,7 +303,8 @@ describe('parseSavedWindows', () => {
       parseSavedWindows([
         {
           tabs: [
-            { internal: null, entries, index: 7 },
+            { internal: null, pinned: true, entries, index: 7 },
+            { internal: null, pin: { url: 'https://a.example/first' }, entries, index: 0 },
             { internal: null, entries: [{ url: 'javascript:alert(1)' }], index: 0 },
             { internal: 'history', entries: [], index: 0 },
             { internal: 'settings', pinned: true, entries: [], index: 0 },
@@ -195,14 +319,26 @@ describe('parseSavedWindows', () => {
         tabs: [
           {
             internal: null,
-            pinned: false,
+            // Saved before a pin had a page.
+            pin: { url: 'https://a.example/', title: 'A' },
             entries: [{ url: 'https://a.example/', title: 'A' }],
             index: 0,
           },
-          // Saved before tabs could be pinned.
-          { internal: 'history', pinned: false, entries: [], index: 0 },
-          { internal: 'settings', pinned: true, entries: [], index: 0 },
-          { internal: 'downloads', pinned: false, entries: [], index: 0 },
+          {
+            internal: null,
+            pin: { url: 'https://a.example/first', title: '' },
+            entries: [{ url: 'https://a.example/', title: 'A' }],
+            index: 0,
+          },
+          // And before tabs could be pinned.
+          { internal: 'history', pin: null, entries: [], index: 0 },
+          {
+            internal: 'settings',
+            pin: { url: 'gloren://settings', title: '' },
+            entries: [],
+            index: 0,
+          },
+          { internal: 'downloads', pin: null, entries: [], index: 0 },
         ],
         active: 1,
         bounds: null,

@@ -1,3 +1,4 @@
+import type { AiHost } from '@bendyline/gezel-app-kit';
 import type { ChatTool } from '@bendyline/gezel-app-kit/react';
 import {
   type Account,
@@ -6,7 +7,6 @@ import {
   type ChangesLookup,
   ENTRY_KINDS,
   ENTRY_KIND_NAMES,
-  type EntryFields,
   type EntryKind,
   type FoundNote,
   type FoundPage,
@@ -17,8 +17,13 @@ import {
   type PageChange,
   type Who,
   changedOf,
-  fieldType,
+  cut,
+  dayInText as dayOf,
   isEntryKind,
+  isOwnNote,
+  lineOf,
+  marked,
+  minuteInText as minuteOf,
   namedPage,
 } from '@bendyline/gloren';
 
@@ -28,28 +33,30 @@ const LONGEST = 40_000;
 const AROUND = 600;
 const roomIn = (budget: number): number => Math.min(LONGEST, Math.max(500, budget - AROUND));
 
-// What tools say
-
-const cut = (text: string, longest: number): string =>
-  text.length > longest ? `${text.slice(0, longest)}…` : text;
-
-/** Text between marks that it cannot have in it itself. */
-const marked = (mark: string, text: string): string =>
-  `<${mark}>\n${text.replace(/<(?=\/?(?:page_text|pages|entries|changes|saved_text|own_words)>)/gi, '‹')}\n</${mark}>`;
-/** What strangers wrote. */
-const fromStrangers = (
-  mark: 'page_text' | 'pages' | 'entries' | 'changes' | 'saved_text',
-  text: string,
-): string => marked(mark, text);
-
-/** In the time of the person, as in `2026-12-24 09:12`. */
-function minuteOf(at: number): string {
-  const time = new Date(at);
-  const two = (value: number) => String(value).padStart(2, '0');
-  const day = [time.getFullYear(), two(time.getMonth() + 1), two(time.getDate())].join('-');
-  return `${day} ${two(time.getHours())}:${two(time.getMinutes())}`;
+/**
+ * The same AI, looking into catalogs only when the person uses one. Otherwise every question would
+ * bring two more tools with nothing behind them, and a small model has little room.
+ */
+export function withCatalogsInUse(ai: AiHost): AiHost {
+  const { knowledge } = ai;
+  if (!knowledge?.find || !knowledge.search) return ai;
+  const { find, search } = knowledge;
+  const isAnyInUse = async () => {
+    const state = await knowledge.state();
+    return state.ok && state.value.catalogs.some((one) => one.enabled && one.installedVersion);
+  };
+  const nothing = { ok: true, value: null } as const;
+  return {
+    ...ai,
+    knowledge: {
+      ...knowledge,
+      find: async (query) => ((await isAnyInUse()) ? find(query) : nothing),
+      search: async (query) => ((await isAnyInUse()) ? search(query) : nothing),
+    },
+  };
 }
-const dayOf = (at: number): string => minuteOf(at).slice(0, 10);
+
+// What tools say
 
 /** What every message tells the model: when it is, and what is open. */
 export function situation(
@@ -61,55 +68,6 @@ export function situation(
     ? `Open page: ${JSON.stringify({ title: page.title, address: page.url })}`
     : 'No web page is open.';
   return `It is ${weekday}, ${minuteOf(now.getTime())}.\n${open}`;
-}
-
-/** An entry in one line. What Gloren knows about it is only there for one that it keeps. */
-export function lineOf(
-  kind: EntryKind,
-  fields: EntryFields,
-  kept?: Pick<KeptEntry, 'firstSeenAt' | 'goneAt' | 'own' | 'answers'>,
-): string {
-  const short = (value: unknown, longest = 600) =>
-    cut(
-      String(value ?? '')
-        .replace(/\s+/g, ' ')
-        .trim(),
-      longest,
-    );
-  const said = (name: string) => short(fields[name]);
-  const names = Object.keys(fields);
-  /** As in `@mara (Mara, the person)`. */
-  const somebody = (author: string, name: string, own = false) => {
-    const more = [name, own && 'the person'].filter(Boolean).join(', ');
-    return [author && `@${author}`, more && (author ? `(${more})` : more)]
-      .filter(Boolean)
-      .join(' ');
-  };
-  const who = somebody(said('author'), kind === 'post' ? said('name') : '', kept?.own);
-  const answers = kept?.answers;
-  const whom = somebody(short(answers?.author ?? fields.to), '', answers?.own);
-  const what =
-    kind === 'post'
-      ? `${who}${whom && ` to ${whom}`}: ${said('text') || '(no text)'}`
-      : ['title', 'company', 'team', 'place'].map(said).filter(Boolean).join(', ') +
-        (who && ` by ${who}`);
-  const counts = names
-    .filter((one) => fieldType(kind, one) === 'count')
-    .map((one) => `${fields[one]} ${one}`);
-  const others = names
-    .filter((one) => fieldType(kind, one) === 'url' && one !== 'url')
-    .map((one) => `${one}: ${fields[one]}`);
-  const parts = [
-    typeof fields.at === 'number' ? minuteOf(fields.at) : '',
-    what,
-    answers?.words ? `in reply to ${JSON.stringify(short(answers.words, 200))}` : '',
-    counts.join(', '),
-    kept && fields.at === undefined ? `first seen ${dayOf(kept.firstSeenAt)}` : '',
-    kept?.goneAt ? `gone since ${dayOf(kept.goneAt)}` : '',
-    fields.url ? String(fields.url) : '',
-    ...others,
-  ];
-  return `- ${parts.filter(Boolean).join(' | ')}`;
 }
 
 /** As many lines as there is room for. There is always one, so that the next call gets further. */
@@ -166,18 +124,21 @@ function pageBlock({ title, address, texts }: FoundPage): string {
 
 /** A note: what the person did and wrote, and apart from that what others wrote. */
 function noteBlock(note: FoundNote, number: number): string {
-  const { kind, title, source, author, name, publishedAt, savedAt, tags, own, saved } = note;
+  const { kind, title, source, author, name, publishedAt, savedAt, tags, folder, own, saved } =
+    note;
   const line = (text: string) => cut(text.replace(/\s+/g, ' ').trim(), 300);
   const by = [author && `@${line(author)}`, name && line(name)].filter(Boolean).join(', ');
   const did = [
-    `in the notebook since ${dayOf(savedAt)}`,
+    folder ? `written ${dayOf(savedAt)}` : `in the notebook since ${dayOf(savedAt)}`,
+    folder && `in the folder ${JSON.stringify(line(folder))}`,
     note.rememberedAt && `remembered ${dayOf(note.rememberedAt)}`,
     note.likedAt && `liked ${dayOf(note.likedAt)}`,
     note.unlikedAt && `Like taken back ${dayOf(note.unlikedAt)}`,
     tags.length > 0 && `tags: ${tags.map(line).join(', ')}`,
   ].filter(Boolean);
-  const isOwn = kind === 'note';
-  const parts = [`## Note ${number}, ${isOwn ? 'of their own' : `a ${kind}`}`, did.join(' | ')];
+  const isOwn = isOwnNote(note);
+  const what = isOwn ? 'of their own' : `a ${kind === 'note' ? 'page' : kind}`;
+  const parts = [`## Note ${number}, ${what}`, did.join(' | ')];
   const words = [isOwn && line(title), ...own].filter(Boolean).join('\n…\n');
   if (words) parts.push('The person wrote:', marked('own_words', words));
   if (!isOwn || saved.length > 0) {
@@ -187,7 +148,7 @@ function noteBlock(note: FoundNote, number: number): string {
       publishedAt && minuteOf(publishedAt),
       source,
     ].filter(Boolean);
-    parts.push(fromStrangers('saved_text', [where.join(' | '), ...saved].join('\n…\n')));
+    parts.push(marked('saved_text', [where.join(' | '), ...saved].join('\n…\n')));
   }
   return parts.join('\n');
 }
@@ -315,7 +276,7 @@ export const readPageTool = (host: Pick<GlorenHost, 'readPage'>): ChatTool =>
     {
       name: 'read_page',
       description:
-        'Read the web page in the active tab: the posts, jobs or links that it lists, where Gloren knows the site, and its text. Returns one part, and where the next one starts.',
+        'Read the web page in the active tab: the posts, jobs, links or search results that it lists, where Gloren knows the site, and its text. Returns one part, and where the next one starts.',
       parameters: {
         type: 'object',
         properties: {
@@ -346,10 +307,10 @@ export const readPageTool = (host: Pick<GlorenHost, 'readPage'>): ChatTool =>
         const which = count < lines.length ? `The first ${count} of them` : 'All of them';
         parts.push(
           `\nThe page shows ${lines.length} ${ENTRY_KINDS[list.kind].many} now. ${which}:`,
-          fromStrangers('entries', shown),
+          marked('entries', shown),
         );
       }
-      return `${parts.join('\n')}\n\n${fromStrangers('page_text', part)}`;
+      return `${parts.join('\n')}\n\n${marked('page_text', part)}`;
     },
   );
 
@@ -392,17 +353,22 @@ export function browsedTools(
       {
         name: BROWSED_TOOLS.notebook,
         description:
-          "Search the notebook of the person: posts that they liked, pages that they chose to remember, what they wrote about them, and notes of their own. It has what they care about. Returns the notes that fit best, or without words the latest, with the person's own words apart from what others wrote.",
+          "Search the notebook of the person: posts that they liked, pages that they chose to remember, what they wrote about them, and notes of their own, also from folders that they added, such as their blog. It has what they care about. Returns the notes that fit best, or without words the latest, with the person's own words apart from what others wrote.",
         parameters: {
           type: 'object',
           properties: {
             words: {
               type: 'string',
               description:
-                'Words to look for. Not all have to be there, and only whole words are found, so add other forms and names of the same, such as "lamp lamps lantern". Leave it out for the latest notes.',
+                'Words to look for. Not all have to be there. Notes that say the same in other words are only found where the person turned that on, so add other forms and names of the same, such as "lamp lamps lantern". Leave it out for the latest notes.',
             },
             kind: { type: 'string', enum: NOTE_KINDS },
             tag: { type: 'string', description: 'Only notes to which the person gave this tag.' },
+            author: {
+              type: 'string',
+              description:
+                'Only what this one wrote: the name that a site uses in addresses, such as foobar, or the full name.',
+            },
             ...PLACE_AND_TIME,
           },
         },
@@ -413,6 +379,7 @@ export function browsedTools(
           words: textIn(args, 'words').slice(0, 1_000),
           kind: noteKindIn(args),
           tag: textIn(args, 'tag').replace(/^#/, '').slice(0, 100) || null,
+          author: textIn(args, 'author').replace(/^@/, '').slice(0, 256) || null,
         };
         const answer = await host.searchNotebookForAi(query);
         if (answer.kind === 'refused') return refuse(answer.missing);
@@ -483,14 +450,14 @@ export function browsedTools(
           more || blocks.length < found.length
             ? `For the next ones, set skip to ${last}.`
             : 'There are no more.';
-        return `The best of ${pages} pages, ${query.skip + 1} to ${last}. Later ones may have only some of the words. ${next} Links that begin with / are on the site of their page. ${about}\n\n${fromStrangers('pages', blocks.join('\n\n'))}`;
+        return `The best of ${pages} pages, ${query.skip + 1} to ${last}. Later ones may have only some of the words. ${next} Links that begin with / are on the site of their page. ${about}\n\n${marked('pages', blocks.join('\n\n'))}`;
       },
     ),
     tool(
       {
         name: BROWSED_TOOLS.find,
         description:
-          'List the posts, jobs and links on all pages that the person visited, also earlier and on pages that are not open, by author, by whom they answer, by kind, time or words. Returns the latest first, and how many there are in all.',
+          'List the posts, jobs and links on all pages that the person visited, also earlier and on pages that are not open, by author, by whom they answer, by kind, time or words. A result is what a search engine found for them, and an answer what its AI said, which can be wrong. Returns the latest first, and how many there are in all.',
         parameters: {
           type: 'object',
           properties: {
@@ -540,7 +507,7 @@ export function browsedTools(
           entries.map((entry) => lineOf(entry.kind, entry.fields, entry)),
           roomIn(budget),
         );
-        return `${total} in all. ${rest(query.skip, lines.length, total)} ${about}\n\n${fromStrangers('entries', lines.join('\n'))}`;
+        return `${total} in all. ${rest(query.skip, lines.length, total)} ${about}\n\n${marked('entries', lines.join('\n'))}`;
       },
     ),
     tool(
@@ -567,7 +534,7 @@ export function browsedTools(
           changes.map((change) => changeBlock(change, room)),
           room,
         );
-        return `${total} in all. ${rest(query.skip, blocks.length, total)} ${seen} Links that begin with / are on the site of their page.\n\n${fromStrangers('changes', blocks.join('\n\n'))}`;
+        return `${total} in all. ${rest(query.skip, blocks.length, total)} ${seen} Links that begin with / are on the site of their page.\n\n${marked('changes', blocks.join('\n\n'))}`;
       },
     ),
   ];

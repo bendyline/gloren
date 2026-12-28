@@ -98,8 +98,8 @@ describe('what AI may look up', () => {
   });
 
   it('counts no yes to a question that spoke of less', () => {
-    // The latest before this one did not name the notebook.
-    for (const question of [undefined, 3]) {
+    // The latest before this one did not speak of folders that the person adds to the notebook.
+    for (const question of [undefined, 3, 4, 5]) {
       facts.set('ai-access', { browsed: true, cloud: true, question });
       answers(HERE);
       expect(gate.access).toEqual({ browsed: false, cloud: false });
@@ -119,6 +119,17 @@ describe('what AI may look up', () => {
     answers(HERE);
     tell({ kind: 'unavailable', reason: 'opt-out' });
     expect(gate.missing()).toBe('cloud');
+  });
+
+  it('says for a single model whether it may know', () => {
+    expect(gate.model).toBeNull();
+    answers(HERE);
+    expect(gate.model).toEqual(HERE);
+    expect(gate.mayKnow(HERE)).toBe(false);
+    gate.allow('browsed', true);
+    expect([gate.mayKnow(HERE), gate.mayKnow(THERE)]).toEqual([true, false]);
+    gate.allow('cloud', true);
+    expect(gate.mayKnow(THERE)).toBe(true);
   });
 
   it('goes by the model that works on the answer, and not by the one chosen meanwhile', async () => {

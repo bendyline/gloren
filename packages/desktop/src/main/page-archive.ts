@@ -75,6 +75,9 @@ const MIGRATIONS = [
    ) STRICT;`,
   ENTRY_TABLES,
   ANSWER_TABLES,
+  // When the person last saw what a check had found. What changed before this was there, they know.
+  `ALTER TABLE watches ADD COLUMN seen_at INTEGER;
+   UPDATE watches SET seen_at = changed_at;`,
 ];
 
 const UNFINISHED = '.new-';
@@ -315,11 +318,18 @@ export class PageArchive {
     const id = Number(version.id);
     this.#run('UPDATE versions SET seen_at = ? WHERE id = ?', look.at, id);
     const { entries } = look;
+    const before = entries && (await this.#entriesOf(version));
     // There was no rule yet, or another one. The next look is compared with what this one found.
-    if (entries && (await this.#entriesOf(version))?.rule !== entries.rule) {
+    const isOther = before?.rule !== entries?.rule;
+    // What is beside the list is not compared, and often comes late.
+    const hasMore =
+      entries?.beside.length && JSON.stringify(entries.beside) !== JSON.stringify(before?.beside);
+    if (entries && (isOther || hasMore)) {
       const path = join(this.#folderOf(version), ENTRIES_FILE);
       const freed = await sizeOf(path);
-      const content = entriesFile(entries);
+      const content = entriesFile(
+        before && !isOther ? { ...before, beside: entries.beside } : entries,
+      );
       await writeFile(path, content);
       this.#run(
         'UPDATE versions SET bytes = bytes + ? WHERE id = ?',
@@ -744,7 +754,12 @@ export class PageArchive {
   async versionWith(
     entry: number,
     preferred: number | null,
-  ): Promise<{ readonly version: number; readonly url: string; readonly key: string } | null> {
+  ): Promise<{
+    readonly version: number;
+    readonly url: string;
+    readonly kind: string;
+    readonly key: string;
+  } | null> {
     const name = this.#entries.nameOf(entry);
     if (!name) return null;
     const versions = this.#all(
@@ -758,9 +773,11 @@ export class PageArchive {
     );
     for (const version of versions) {
       const found = await this.#entriesOf(version);
-      const has = found?.site === name.site && found.kind === name.kind;
-      if (has && found.entries.some(({ id }) => id === name.key)) {
-        return { version: Number(version.id), url: String(version.url), key: name.key };
+      if (found?.site !== name.site) continue;
+      const list = [found, ...found.beside].find(({ kind }) => kind === name.kind);
+      if (list?.entries.some(({ id }) => id === name.key)) {
+        const { kind, key } = name;
+        return { version: Number(version.id), url: String(version.url), kind, key };
       }
     }
     return null;
@@ -950,6 +967,26 @@ export class PageArchive {
        WHERE page IN (SELECT id FROM pages WHERE address = ?)`,
       ...[at, found ? null : result, found ? 1 : 0, result === 'changed' ? 1 : 0, at, address],
     );
+  }
+
+  /** When a check last found something new, unless the person was on the page since. */
+  unseenChange(address: string): number | null {
+    const row = this.#one(
+      `SELECT w.changed_at FROM watches w JOIN pages p ON p.id = w.page
+       WHERE p.address = ? AND w.changed_at > IFNULL(w.seen_at, 0)`,
+      address,
+    );
+    return row ? Number(row.changed_at) : null;
+  }
+
+  /** The person is on the page. Returns whether there was something new to see. */
+  markSeen(address: string, at: number): boolean {
+    if (this.unseenChange(address) === null) return false;
+    this.#run(
+      'UPDATE watches SET seen_at = ? WHERE page IN (SELECT id FROM pages WHERE address = ?)',
+      ...[at, address],
+    );
+    return true;
   }
 }
 

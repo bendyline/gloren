@@ -1,4 +1,5 @@
 import {
+  type AdviceBrief,
   type Destination,
   INTERNAL_TITLES,
   type InternalPage,
@@ -8,10 +9,13 @@ import {
   type RequestAnswer,
   type Security,
   type SitePermission,
+  type TabNotice,
   type TabState,
   internalUrl,
+  isSamePage,
   isWebUrl,
   originOf,
+  unreadIn,
 } from '@bendyline/gloren';
 import {
   type BrowserWindowConstructorOptions,
@@ -22,9 +26,10 @@ import {
   dialog,
   shell,
 } from 'electron';
+import { iconFrom, pagePicture } from './page-text.ts';
 import { mayOpenExternally } from './permissions.ts';
 import type { Space } from './space.ts';
-import { type SavedTab, newId } from './store.ts';
+import { PICTURE_ICON, type PinnedPage, type SavedTab, newId } from './store.ts';
 
 const ABORTED = -3;
 /** Failures to connect at all, after which plain HTTP is worth a try. Never a bad certificate. */
@@ -34,6 +39,8 @@ const GESTURE_MS = 5_000;
 /** What only a person does, by its name in `input-event`. */
 const PRESSES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'gestureTap']);
 const LARGEST_ICON = 256 * 1024;
+/** Of a picture that becomes an icon. */
+const LARGEST_PICTURE = 4 * 1024 * 1024;
 const MOST_ENTRIES = 50;
 const MOST_REQUESTS = 4;
 
@@ -61,6 +68,9 @@ export interface TabOwner {
   changed(): void;
   /** The notebook, history or decisions changed. */
   dataChanged(): void;
+  /** When a check found something new at an address, if the person was not there since. */
+  unseenChange(url: string): number | null;
+  advice(tab: Tab): AdviceBrief | null;
   tabClosed(tab: Tab): void;
   attach(tab: Tab): void;
   /** Take in a page that another opened, and return it. */
@@ -89,6 +99,16 @@ export interface ArrivedPage {
   readonly mayStore: boolean;
 }
 
+/** An icon, and where it is from. */
+interface SiteIcon {
+  /** Of a picture that stands in for an icon, this starts with `PICTURE_ICON`. */
+  readonly url: string;
+  /** A `data:` URL. */
+  readonly data: string;
+}
+const isOwnIcon = (icon: SiteIcon | null | undefined): icon is SiteIcon =>
+  !!icon && !icon.url.startsWith(PICTURE_ICON);
+
 /** `gone`: the page left, or the tab closed, before the person answered. */
 type Settled = RequestAnswer | { readonly kind: 'gone' };
 
@@ -101,8 +121,8 @@ export class Tab {
   readonly id = newId();
   readonly owner: TabOwner;
   view: WebContentsView | null = null;
-  /** Only the window changes this, as it also has to move the tab. */
-  pinned = false;
+  /** What the person pinned. Only the window changes this, as it also has to move the tab. */
+  pin: PinnedPage | null = null;
 
   #internal: InternalPage | null = null;
   /** Whether the built-in page comes before the web page, as a new tab does, or was opened over it. */
@@ -116,10 +136,15 @@ export class Tab {
   #typed: string | null = null;
   #httpFallback: { from: string; to: string } | null = null;
   #countsAsVisit = true;
+  /** No page in it gets into the history. */
+  #isUntold = false;
   #visited: string | null = null;
   #problem: PageProblem | null = null;
   #certificate: { host: string; fingerprint: string } | null = null;
-  #icon: { page: string; data: string } | null = null;
+  #icon: (SiteIcon & { readonly page: string }) | null = null;
+  /** How often a page said which icons it has, and whether the one that is there now did. */
+  #iconsSaid = 0;
+  #hasSaidIcons = false;
   #requests: PendingRequest[] = [];
   #gestureAt = 0;
   /** Opened by a page, and nothing has loaded in it yet. */
@@ -142,7 +167,18 @@ export class Tab {
     const tab = internal ? Tab.internal(owner, internal) : new Tab(owner);
     if (saved.entries.length > 0) tab.#saved = saved;
     if (internal && saved.entries.length > 0) tab.#internalFirst = false;
-    tab.pinned = saved.pinned;
+    tab.pin = saved.pin;
+    // The page only loads when the person goes there, and until then the icon says what it is.
+    const page = saved.entries[saved.index]?.url;
+    const icon = page && owner.space.store?.getIcon(page);
+    if (icon) tab.#icon = { ...icon, page };
+    return tab;
+  }
+
+  /** A page whose address is nobody's business later, as it has in it what the person wrote. */
+  static untold(owner: TabOwner, url: string): Tab {
+    const tab = Tab.opened(owner, {}, url);
+    tab.#isUntold = true;
     return tab;
   }
 
@@ -154,6 +190,15 @@ export class Tab {
     // Without a page of its own, as after a middle click, there is something left to load.
     if (!guest) tab.#start(url);
     return tab;
+  }
+
+  get pinned(): boolean {
+    return this.pin !== null;
+  }
+
+  /** Whether the pinned page is there, and not one that the person went on to. */
+  get atPin(): boolean {
+    return this.pin !== null && isSamePage(this.url, this.pin.url);
   }
 
   get contents(): WebContents | null {
@@ -222,13 +267,26 @@ export class Tab {
       audible: contents?.isCurrentlyAudible() ?? false,
       muted: contents?.isAudioMuted() ?? false,
       pinned: this.pinned,
+      atPin: this.atPin,
       remembered: this.owner.space.store?.isBookmarked(url) ?? false,
+      notice: this.#internal ? null : this.#notice(url),
+      advice: this.owner.advice(this),
       zoom: contents?.getZoomFactor() ?? 1,
     };
   }
 
   #iconFor(url: string): string | null {
     return this.#icon && originOf(this.#icon.page) === originOf(url) ? this.#icon.data : null;
+  }
+
+  #notice(url: string): TabNotice | null {
+    // Of the page in front, the question itself is there to see.
+    if (this.#requests.length > 0 && !this.isInFront) return { kind: 'asks' };
+    const at = this.owner.unseenChange(url);
+    if (at !== null) return { kind: 'changed', at };
+    // What a page counted in the last run says nothing about now.
+    const count = this.#saved || this.#problem ? 0 : unreadIn(this.title);
+    return count > 0 ? { kind: 'unread', count } : null;
   }
 
   #security(url: string): Security {
@@ -242,8 +300,8 @@ export class Tab {
 
   /** What to keep for the next run. Null for a tab with nothing in it. */
   save(): SavedTab | null {
-    const { pinned } = this;
-    if (this.#saved) return { ...this.#saved, internal: this.#internal, pinned };
+    const { pin } = this;
+    if (this.#saved) return { ...this.#saved, internal: this.#internal, pin };
     const history = this.contents?.navigationHistory;
     const all = history?.getAllEntries().map(({ url, title }) => ({ url, title })) ?? [];
     const active = history?.getActiveIndex() ?? 0;
@@ -254,7 +312,7 @@ export class Tab {
       all.slice(from, active + 1).filter(({ url }) => isWebUrl(url)).length - 1,
     );
     if (entries.length === 0 && !this.#internal) return null;
-    return { internal: this.#internal, pinned, entries, index };
+    return { internal: this.#internal, pin, entries, index };
   }
 
   // Going places
@@ -443,6 +501,7 @@ export class Tab {
       this.#certificate = null;
       this.#httpFallback = null;
       if (this.#icon && originOf(this.#icon.page) !== originOf(url)) this.#icon = null;
+      this.#hasSaidIcons = false;
       this.#page = { ok: status < 400, mayStore: this.owner.space.mayStore(contents, url) };
       if (status < 400) this.#record(url, this.#typed !== null);
       this.#typed = null;
@@ -454,6 +513,8 @@ export class Tab {
       const page = (value: string) => value.split('#', 1)[0];
       if (this.#visited && page(url) !== page(this.#visited)) {
         this.#record(url, false);
+        // It says nothing about its icons again.
+        if (this.#icon) this.#keepIcon(url, this.#icon);
         if (this.#page) this.#page = { ...this.#page };
         this.owner.arrived(this);
       }
@@ -473,6 +534,8 @@ export class Tab {
         this.#internal = this.#startedAt;
         this.#internalFirst = true;
       }
+      // Chromium names none where the page forbids pictures from its own address.
+      if (this.page?.ok && !this.#hasSaidIcons) void this.#fetchIcon(contents, []);
       changed();
     });
     contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
@@ -602,40 +665,75 @@ export class Tab {
 
   #record(url: string, typed: boolean): void {
     this.#visited = url;
-    if (!this.#countsAsVisit || !isWebUrl(url)) return;
+    if (!this.#countsAsVisit || this.#isUntold || !isWebUrl(url)) return;
     this.owner.space.store?.recordVisit(url, '', typed);
     this.owner.dataChanged();
   }
 
   async #fetchIcon(contents: WebContents, icons: readonly string[]): Promise<void> {
+    this.#hasSaidIcons = true;
+    this.#iconsSaid += 1;
+    const said = this.#iconsSaid;
     const page = contents.getURL();
-    const [icon] = icons;
-    if (!icon) return;
-    try {
-      const data = await this.#loadIcon(icon);
-      // Some pages, such as YouTube's, change their own address meanwhile. It is still their icon.
-      if (!data || contents.isDestroyed()) return;
-      if (originOf(contents.getURL()) !== originOf(page)) return;
-      this.#icon = { page, data };
-      if (isWebUrl(page) && isWebUrl(icon)) this.owner.space.store?.setIcon(page, icon, data);
-      this.owner.changed();
-    } catch {
-      // A page without an icon is no problem.
+    const isThere = () => !contents.isDestroyed() && originOf(contents.getURL()) === originOf(page);
+    // A page without an icon is no problem.
+    let icon = await this.#loadIcon(icons[0]).catch(() => null);
+    if (!icon) {
+      if (!isThere() || this.#keepsIcon(page)) return;
+      icon = await this.#pictureAsIcon(contents).catch(() => null);
+      // Meanwhile, the page may have named an icon after all, or an earlier one has come.
+      if (said !== this.#iconsSaid || !isThere() || this.#keepsIcon(page)) return;
     }
+    if (!icon || !isThere()) return;
+    this.#icon = { ...icon, page };
+    this.#keepIcon(page, icon);
+    // Some pages, such as YouTube's, change their own address meanwhile. It is still their icon.
+    if (contents.getURL() !== page) this.#keepIcon(contents.getURL(), icon);
+    this.owner.changed();
   }
 
-  async #loadIcon(url: string): Promise<string | null> {
-    if (/^data:image\//i.test(url)) return url.length <= LARGEST_ICON ? url : null;
+  /** Whether the site has an icon already. Pages name one that is not there, as X does at times. */
+  #keepsIcon(page: string): boolean {
+    if (isOwnIcon(this.#icon)) return true;
+    const last = this.owner.space.store?.getIcon(page);
+    if (!isOwnIcon(last)) return false;
+    this.#icon = { ...last, page };
+    this.owner.changed();
+    return true;
+  }
+
+  #keepIcon(page: string, { url, data }: SiteIcon): void {
+    if (isWebUrl(page)) this.owner.space.store?.setIcon(page, url, data);
+  }
+
+  async #loadIcon(url = ''): Promise<SiteIcon | null> {
+    if (/^data:image\//i.test(url)) return url.length <= LARGEST_ICON ? { url, data: url } : null;
+    const file = await this.#fetch(url, LARGEST_ICON);
+    // Some sites answer every address with a page.
+    if (!file || file.type === 'text/html') return null;
+    // Many servers say nothing useful about an .ico file.
+    const image = /^image\/[\w.+-]+$/.test(file.type) ? file.type : 'image/x-icon';
+    return { url, data: `data:${image};base64,${file.bytes.toString('base64')}` };
+  }
+
+  /** Where a site never had an icon, the picture that the page gives for itself says more than nothing. */
+  async #pictureAsIcon(contents: WebContents): Promise<SiteIcon | null> {
+    const url = (await pagePicture(contents)) ?? '';
+    const file = await this.#fetch(url, LARGEST_PICTURE);
+    if (!file || contents.isDestroyed()) return null;
+    const data = await iconFrom(contents, file.bytes);
+    return data ? { url: `${PICTURE_ICON}${url}`, data } : null;
+  }
+
+  async #fetch(url: string, largest: number): Promise<{ type: string; bytes: Buffer } | null> {
     if (!isWebUrl(url)) return null;
     const response = await this.owner.space.session.fetch(url, {
       signal: AbortSignal.timeout(15_000),
     });
+    if (!response.ok || Number(response.headers.get('content-length')) > largest) return null;
     const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim() ?? '';
-    const bytes = await response.arrayBuffer();
-    if (!response.ok || bytes.byteLength === 0 || bytes.byteLength > LARGEST_ICON) return null;
-    // Many servers say nothing useful about an .ico file.
-    const image = /^image\/[\w.+-]+$/.test(type) ? type : 'image/x-icon';
-    return `data:${image};base64,${Buffer.from(bytes).toString('base64')}`;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return bytes.length > 0 && bytes.length <= largest ? { type, bytes } : null;
   }
 
   zoom(change: 'in' | 'out' | 'reset'): void {

@@ -139,7 +139,7 @@ test('deletes browsing data when asked', async () => {
   gloren = await launch(folder);
   await open(gloren, '/cookies');
   await write(await open(gloren, '/storage'));
-  await gloren.go('gloren://settings');
+  await gloren.settings('Privacy');
   const { ui } = gloren;
   await ui.getByRole('checkbox', { name: /Cookies and what sites saved/ }).check();
   await ui.getByRole('button', { name: 'Delete', exact: true }).click();

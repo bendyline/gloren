@@ -52,8 +52,7 @@ test('tells what there is to know about the page and its site', async () => {
 test('has the tools at hand', async () => {
   const about = section('This page');
   await about.getByRole('button', { name: 'Zoom in' }).click();
-  await expect(about.getByRole('button', { name: '110%' })).toBeVisible();
-  await about.getByRole('button', { name: '110%' }).click();
+  await about.getByRole('button', { name: 'Zoom: 110%' }).click();
   await expect.poll(async () => (await active())?.zoom).toBe(1);
 
   await about.getByRole('button', { name: 'Remember' }).click();
@@ -77,6 +76,33 @@ test('has the tools at hand', async () => {
 
   await about.getByRole('button', { name: 'Load afresh' }).click();
   await expect.poll(active).toMatchObject({ load: 'idle', title: 'Article' });
+});
+
+test('has the tools for developers once the settings say so', async () => {
+  const about = section('This page');
+  const source = about.getByRole('button', { name: 'View source' });
+  const inspect = about.getByRole('button', { name: 'Developer tools' });
+  const wanted = gloren.ui.getByRole('checkbox', { name: /developer tools/ });
+  await expect(about.getByRole('button', { name: 'Full screen' })).toBeVisible();
+  await expect(source).toHaveCount(0);
+  await expect(inspect).toHaveCount(0);
+
+  await gloren.go('gloren://settings');
+  await expect(wanted).not.toBeChecked();
+  await wanted.click();
+  await expect(wanted).toBeChecked();
+  await gloren.go(`${site.host}/article`);
+  await expect(source).toBeVisible();
+  await expect(inspect).toBeVisible();
+
+  // What is open already follows as well.
+  await gloren.ui.evaluate(() =>
+    Reflect.get(window, 'glorenHost').changeSettings({ developerTools: false }),
+  );
+  await expect(source).toHaveCount(0);
+  await expect(inspect).toHaveCount(0);
+  await expect.poll(active).toMatchObject({ load: 'idle', title: 'Article' });
+  page = await gloren.page(`${site.url}/article`);
 });
 
 test('changes what the site may do, and deletes what it keeps', async () => {
@@ -191,5 +217,6 @@ test('a private window has the tools, and neither AI nor a history', async () =>
   await expect(tools.getByRole('button', { name: /AI/ })).toHaveCount(0);
   await expect(tools.getByRole('button', { name: 'History' })).toHaveCount(0);
   await expect(tools.getByRole('button', { name: 'Remember' })).toHaveCount(0);
-  await expect(tools.getByRole('button', { name: 'Notebook' })).toHaveCount(0);
+  // Neither in the toolbox nor above it.
+  await expect(hidden.getByRole('button', { name: 'Notebook' })).toHaveCount(0);
 });

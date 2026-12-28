@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import {
   type AiAccessKind,
   type AiAnswer,
+  CARD_CHANNELS,
+  CARD_REQUESTS,
   type Command,
   type GlorenHost,
   HOST_CHANNELS,
   HOST_REQUESTS,
   type HostMethod,
   NO_AI_ACCESS,
-  type NotebookState,
+  NO_NOTEBOOK,
   type NotesFound,
   type PageText,
   type Suggestion,
@@ -18,14 +20,19 @@ import {
   pageAddress,
 } from '@bendyline/gloren';
 import { type WebContents, app, ipcMain, shell } from 'electron';
+import type { z } from 'zod';
+import { promptsFor, wishesOf } from './advice-prompt.ts';
+import type { Adviser } from './adviser.ts';
 import type { AiGate } from './ai-access.ts';
 import { showCopy } from './copy-window.ts';
 import type { EntryPictures } from './entry-pictures.ts';
 import { type RulesFor, foundEntries } from './entry-rules.ts';
 import { assertTrustedSender } from './ipc-authority.ts';
+import { ownLanguages } from './language.ts';
 import { showMainMenu, showSiteMenu, showTabMenu } from './menus.ts';
+import { UNNAMED, personIn } from './note-names.ts';
 import type { NotebookHost } from './notebook-host.ts';
-import { BIN, moveNotebook } from './notebook-place.ts';
+import { BIN, addFolder, moveNotebook } from './notebook-place.ts';
 import type { PageArchive } from './page-archive.ts';
 import type { PageChecks } from './page-checks.ts';
 import { pageInfo } from './page-info.ts';
@@ -58,33 +65,50 @@ export interface HostContext {
   readonly memory: PageMemory;
   readonly gate: AiGate;
   readonly rulesFor: RulesFor;
+  /** Somebody's own page on a site, if Gloren knows where that is. */
+  readonly profileOf: (site: string, author: string) => string | null;
   /** Open an address in a window with the person's own sign-ins. */
   openUrl(url: string): void;
   windowOf(contents: WebContents): GlorenWindow | null;
+  /** The window that has this as the page of a card. */
+  windowOfCard(contents: WebContents): GlorenWindow | null;
+  readonly adviser: Adviser;
   run(command: Command, window: GlorenWindow): void;
 }
 
 const NO_CHANGES: VersionChanges = { added: [], removed: [], changed: [] };
-const NO_NOTES: NotesFound = { notes: [], total: 0, tags: [], sites: [] };
-const NO_NOTEBOOK: NotebookState = { folder: '', notes: 0, waiting: 0, problem: null };
+const NO_NOTES: NotesFound = {
+  notes: [],
+  total: 0,
+  kinds: [],
+  tags: [],
+  sites: [],
+  people: [],
+  folders: [],
+};
 
 /** What the person is asked before AI may do more. */
 const AI_QUESTIONS: Readonly<Record<AiAccessKind, readonly [question: string, detail: string]>> = {
   browsed: [
     'May AI look through your notebook and what you browsed?',
-    'When you ask it something, it can then search your notebook, with all that you wrote in it, and what Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you are there, and what changed. Some of it you may only have seen because you were signed in. With a model on this computer, nothing leaves it. You can take this back at any time.',
+    'When you ask it something, it can then search your notebook, with all that you wrote in it and with the folders you added to it, and what Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you are there, and what changed. When it recommends what to do with posts, Gloren looks there for what fits them, also without a question from you on sites where you turned that on. What may go into drafts, you choose for each folder. Some of it you may only have seen because you were signed in. With a model on this computer, nothing leaves it. You can take this back at any time.',
   ],
   cloud: [
     'May models that do not run on this computer look through it, too?',
-    'What such a model looks up is sent to the company that runs it: notes from your notebook, with what you wrote in them, and text, posts, jobs, links and changes from pages you visited, and your names there, also from those you only saw because you were signed in. You can take this back at any time, but not what was sent by then.',
+    'What such a model looks up, and what Gloren looks up for it to recommend something, is sent to the company that runs it: notes from your notebook and the folders you added to it, with what you wrote in them, and text, posts, jobs, links and changes from pages you visited, and your names there, also from those you only saw because you were signed in. You can take this back at any time, but not what was sent by then.',
   ],
 };
+
+const MEANING_QUESTION = [
+  'Search the notebook by meaning, too?',
+  'Then Gloren also finds notes that say the same in other words. For that, a small model reads all your notes, with those in the folders you added. It runs on this computer, in Gezel, so nothing you wrote leaves it, whichever model you chose for answers. Gezel downloads it once, about 130 MB. It understands English. Notes in other languages are still found by their words.',
+] as const;
 
 /** Handle every call the interface can make. Each is checked for sender and arguments first. */
 export function registerHostMethods(context: HostContext): void {
   const { store, folder, space, archive, search, keeper, pictures, checks, gate, windowOf, run } =
     context;
-  const { notebook, memory } = context;
+  const { notebook, memory, adviser } = context;
   /** The person's own data is not for a private window. */
   const own = <T>(window: GlorenWindow, read: () => T, empty: T): T =>
     window.space.isPrivate ? empty : read();
@@ -134,6 +158,7 @@ export function registerHostMethods(context: HostContext): void {
       chromium: process.versions.chrome ?? '',
       userAgent: app.userAgentFallback,
       profileFolder: folder,
+      languages: ownLanguages(app.getPreferredSystemLanguages()),
     }),
     getWindow: (window) => window.state(),
     run: (window, command) => run(command, window),
@@ -212,6 +237,7 @@ export function registerHostMethods(context: HostContext): void {
 
     getSettings: () => store.getSettings(),
     changeSettings: (window, changes) => {
+      const before = store.getSettings();
       const settings = store.changeSettings(changes);
       if ('versionsPerPage' in changes || 'versionsDisk' in changes) {
         void archive.setLimits(archiveLimits(settings)).then(() => window.dataChanged());
@@ -220,7 +246,11 @@ export function registerHostMethods(context: HostContext): void {
         if (window.active) window.arrived(window.active);
         window.dataChanged();
       }
-      if ('entryPictures' in changes) window.dataChanged();
+      if ('entryPictures' in changes || 'developerTools' in changes) window.dataChanged();
+      const isOther = wishesOf(settings) !== wishesOf(before);
+      const decides = ['adviceFocus', 'adviceOwnLanguages'];
+      if (isOther || decides.some((name) => name in changes)) adviser.startOver();
+      if (Object.keys(changes).some((name) => name.startsWith('advice'))) window.dataChanged();
       return settings;
     },
     getDecisions: () => store.getDecisions(),
@@ -233,6 +263,7 @@ export function registerHostMethods(context: HostContext): void {
       await space.clear(what);
       if (what.includes('history')) {
         pictures.forget();
+        adviser.forget();
         await archive.clear();
       }
       window.dataChanged();
@@ -319,6 +350,8 @@ export function registerHostMethods(context: HostContext): void {
     getSiteRules: (window) => own(window, () => store.getSiteRules(), []),
     forgetSiteRule: (window, origin, rule) => {
       if (rule === 'signed-in') useSignIn(origin, false);
+      else if (rule === 'advice' || rule === 'advice-cloud')
+        store.setAdviceRule(origin, rule, false);
       else if (store.getLikesRule(origin) === rule) store.setLikesRule(origin, null);
       else if (store.getKeepRule(origin) === rule) store.setKeepRule(origin, null);
       window.dataChanged();
@@ -361,10 +394,11 @@ export function registerHostMethods(context: HostContext): void {
         const page = pageOf(window);
         if (page) await memory.saveText(page.tab);
       }),
-    addNote: (window) =>
+    addNote: (window, folder) =>
       withNotebook(window, async () => {
+        if (folder !== null) return (await notebook.begin(folder)).id;
         const id = `note/${randomUUID()}`;
-        const note = { id, kind: 'note', title: 'New note', createdAt: Date.now() } as const;
+        const note = { id, kind: 'note', title: UNNAMED, createdAt: Date.now() } as const;
         return (await notebook.keep(note, null, [])).id;
       }),
     changeNote: (window, id, version, { title, ownText: own, tags }) =>
@@ -380,7 +414,9 @@ export function registerHostMethods(context: HostContext): void {
           !removal?.hasWords ||
           (await window.confirm(
             `Remove “${removal.title}” from the notebook?`,
-            `What you wrote in it goes, too. You find the file in the ${BIN}.`,
+            `What you wrote in it goes, too. You find the file in the ${BIN}.${
+              removal.isElsewhere ? ' It also goes from the folder that you added.' : ''
+            }`,
             'Remove',
           ));
         if (!isSure) return false;
@@ -392,6 +428,10 @@ export function registerHostMethods(context: HostContext): void {
         window.changed();
         return true;
       }),
+    getProfilePage: (_window, person) => {
+      const who = personIn(person);
+      return who && context.profileOf(who.site, who.author);
+    },
     getNotePicture: (window, id, name) =>
       own(window, () => notebook.picture(id, name), Promise.resolve(null)),
     showNoteFile: (window, id) =>
@@ -407,6 +447,36 @@ export function registerHostMethods(context: HostContext): void {
       withNotebook(window, async () => {
         await moveNotebook(window, notebook);
         return notebook.state;
+      }),
+    addNoteFolder: (window) =>
+      withNotebook(window, async () => {
+        const id = await addFolder(window, notebook);
+        // What it recommended was without the folder.
+        if (id) adviser.startOver();
+        return id;
+      }),
+    removeNoteFolder: (window, id) =>
+      withNotebook(window, async () => {
+        await notebook.removeFolder(id);
+        adviser.startOver();
+      }),
+    showNoteFolder: (window, id) =>
+      withNotebook(window, async () => {
+        const path = await notebook.folderPath(id);
+        if (!path) throw new Error('This folder is not there now.');
+        const problem = await shell.openPath(path);
+        if (problem) throw new Error(problem);
+      }),
+    useMeaning: (window, on) =>
+      withNotebook(window, async () => {
+        const isNew = on && !notebook.state.meaning.isOn;
+        if (isNew && !(await window.confirm(...MEANING_QUESTION, 'Turn it on'))) return;
+        notebook.useMeaning(on);
+      }),
+    useInDrafts: (window, folder, allowed) =>
+      withNotebook(window, async () => {
+        await notebook.useInDrafts(folder, allowed);
+        adviser.showAgain();
       }),
 
     readPage: async (window, offset, length): Promise<PageText> => {
@@ -439,6 +509,8 @@ export function registerHostMethods(context: HostContext): void {
         return gate.access;
       }
       gate.allow(what, allowed);
+      // What it recommended was without the notebook, or with it.
+      adviser.startOver();
       window.dataChanged();
       return gate.access;
     },
@@ -446,6 +518,19 @@ export function registerHostMethods(context: HostContext): void {
     findChangesForAi: (window, query) => forAi(window, () => archive.lookUpChanges(query)),
     searchPagesForAi: (window, query) => forAi(window, () => search.find(query)),
     searchNotebookForAi: (window, query) => forAi(window, () => notebook.lookUp(query)),
+
+    getAdvice: (window) => adviser.state(window),
+    pressAdvice: (window, card, press) => adviser.press(window, card, press),
+    showAdvice: (window, shown) => adviser.setShown(window, shown),
+    followAdvice: (window, follows) => adviser.setFollows(window, follows),
+    getPrompts: () => promptsFor(store.getSettings()),
+    getSetAside: (window) =>
+      own(window, () => store.getSetAside().map(({ entry: _entry, ...one }) => one), []),
+    removeSetAside: (window, id) => {
+      own(window, () => store.removeSetAside(id), undefined);
+      window.dataChanged();
+    },
+    keepSetAside: (window, id) => withNotebook(window, () => adviser.keepSetAside(id)),
   };
 
   for (const [method, channel] of Object.entries(HOST_CHANNELS) as [HostMethod, string][]) {
@@ -462,4 +547,32 @@ export function registerHostMethods(context: HostContext): void {
       }
     });
   }
+}
+
+/** Handle what a card can call, which is all that its page reaches. It is checked in the same way. */
+export function registerCardMethods({
+  windowOfCard,
+  adviser,
+}: Pick<HostContext, 'windowOfCard' | 'adviser'>): void {
+  const handle = <Call extends keyof typeof CARD_REQUESTS>(
+    call: Call,
+    run: (
+      window: GlorenWindow,
+      card: WebContents,
+      ...args: z.infer<(typeof CARD_REQUESTS)[Call]>
+    ) => unknown,
+  ) =>
+    ipcMain.handle(CARD_CHANNELS[call], async (event, ...args: unknown[]) => {
+      assertTrustedSender(event);
+      const window = windowOfCard(event.sender);
+      const parsed = CARD_REQUESTS[call].safeParse(args);
+      if (!window || !parsed.success) throw new Error('Refused a malformed IPC call');
+      await run(window, event.sender, ...(parsed.data as z.infer<(typeof CARD_REQUESTS)[Call]>));
+    });
+  handle('ready', (window, card) => window.cards.ready(card));
+  handle('sized', (window, card, height) => window.cards.sized(card, height));
+  handle('press', (window, contents, press) => {
+    const card = window.cards.cardOf(contents);
+    return card && adviser.press(window, card, press);
+  });
 }

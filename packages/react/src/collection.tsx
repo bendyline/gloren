@@ -7,13 +7,14 @@ import {
   type KeptEntry,
 } from '@bendyline/gloren';
 import { useCallback, useEffect, useState } from 'react';
+import { SetAsideList } from './advice.tsx';
 import { EntryCard, useEntryPictures } from './entry-card.tsx';
 import { byDay, capital, timeOf } from './text.ts';
 import { useData } from './use-data.ts';
 
 const AT_ONCE = 100;
 
-/** Every post, job and link that Gloren found on the pages it keeps, the latest finds first. */
+/** Every post, job, link and so on that Gloren found on the pages it keeps, the latest finds first. */
 export function CollectionPage({
   host,
   asked,
@@ -42,9 +43,11 @@ export function CollectionPage({
     <div className="gl-sheet">
       <h1>Collection</h1>
       <p className="gl-quiet">
-        Posts, jobs and links from the pages you keep versions of, by when Gloren first saw them. It
-        knows where they are on a few sites so far.
+        Posts, jobs, links, search results and the answers of search engines, from the pages you
+        keep versions of, by when Gloren first saw them. It knows where they are on a few sites so
+        far.
       </p>
+      <SetAsideList host={host} />
       <div className="gl-filter">
         <input
           type="search"

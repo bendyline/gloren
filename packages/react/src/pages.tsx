@@ -1,41 +1,38 @@
+import type { AiHost } from '@bendyline/gezel-app-kit';
 import {
-  type AppInfo,
   type Bookmark,
-  type Clearable,
   type Download,
   type DownloadAction,
   type GlorenHost,
   type HistoryEntry,
   type InternalPage,
-  SEARCH_ENGINES,
-  type SearchEngineId,
-  type Settings,
-  type SiteRule,
   type WindowState,
   addressParts,
 } from '@bendyline/gloren';
 import { useCallback, useEffect, useState } from 'react';
-import { AiAccessChecks } from './ai-access.tsx';
 import { CollectionPage } from './collection.tsx';
 import { SiteIcon } from './icons.tsx';
-import { NotebookPage, NotebookSettings } from './notebook.tsx';
+import { NotebookPage } from './notebook.tsx';
 import { PageLink } from './page-link.tsx';
-import { wishOf } from './request-bar.tsx';
+import { SettingsPage, type SettingsTab } from './settings.tsx';
 import { byDay, sizeOf, timeOf } from './text.ts';
 import { useData } from './use-data.ts';
-import { VersionSettings } from './versions.tsx';
 
 export function InternalPageView({
   page,
   host,
+  ai,
   kind,
   asked,
   onAsked,
   note,
   onNote,
+  settingsTab,
+  onSettingsTab,
 }: {
   page: InternalPage;
   host: GlorenHost;
+  ai: AiHost;
   kind: WindowState['kind'];
   /** What to show of the collection. */
   asked: string;
@@ -43,6 +40,8 @@ export function InternalPageView({
   /** Which note to show of the notebook. */
   note: string | null;
   onNote: () => void;
+  settingsTab: SettingsTab;
+  onSettingsTab: (tab: SettingsTab) => void;
 }) {
   switch (page) {
     case 'newtab':
@@ -58,7 +57,9 @@ export function InternalPageView({
     case 'downloads':
       return <DownloadsPage host={host} />;
     case 'settings':
-      return <SettingsPage host={host} />;
+      return (
+        <SettingsPage host={host} ai={ai} kind={kind} tab={settingsTab} onTab={onSettingsTab} />
+      );
   }
 }
 
@@ -317,168 +318,5 @@ export function DownloadRow({
       {state === 'paused' && button('Resume', 'resume')}
       {active ? button('Cancel', 'cancel') : button('Forget', 'forget')}
     </li>
-  );
-}
-
-const CLEAR_LABELS: Readonly<Record<Clearable, string>> = {
-  history: 'Pages you visited, their versions, your collection, and which pages Gloren checks',
-  cookies: 'Cookies and what sites saved (signs you out)',
-  cache: 'Files that make pages load faster',
-  downloads: 'The list of downloads (the files stay)',
-  permissions: 'What you decided about sites',
-};
-
-function SettingsPage({ host }: { host: GlorenHost }) {
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [info, setInfo] = useState<AppInfo | null>(null);
-  useEffect(() => {
-    host.getSettings().then(setSettings, () => {});
-    host.getAppInfo().then(setInfo, () => {});
-  }, [host]);
-  if (!settings) return null;
-  const change = (changes: Partial<Settings>) =>
-    host.changeSettings(changes).then(setSettings, () => {});
-  return (
-    <div className="gl-sheet">
-      <h1>Settings</h1>
-      <section>
-        <h2>Browsing</h2>
-        <label className="gl-setting">
-          Search with
-          <select
-            className="gl-input"
-            value={settings.searchEngine}
-            onChange={({ currentTarget }) =>
-              change({ searchEngine: currentTarget.value as SearchEngineId })
-            }
-          >
-            {Object.entries(SEARCH_ENGINES).map(([id, { name }]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="gl-check">
-          <input
-            type="checkbox"
-            checked={settings.restoreTabs}
-            onChange={({ currentTarget }) => change({ restoreTabs: currentTarget.checked })}
-          />
-          Open the tabs of last time when Gloren starts
-        </label>
-      </section>
-      <NotebookSettings host={host} />
-      <VersionSettings host={host} settings={settings} change={change} />
-      <section>
-        <h2>AI</h2>
-        <AiAccessChecks host={host} />
-      </section>
-      <SitesSection host={host} />
-      <ClearSection host={host} />
-      {info && (
-        <section>
-          <h2>About</h2>
-          <dl className="gl-facts">
-            <dt>Gloren</dt>
-            <dd>{info.version}</dd>
-            <dt>Chromium</dt>
-            <dd>{info.chromium}</dd>
-            <dt>What sites see</dt>
-            <dd>{info.userAgent}</dd>
-            <dt>Your profile</dt>
-            <dd>{info.profileFolder}</dd>
-          </dl>
-        </section>
-      )}
-    </div>
-  );
-}
-
-const RULES: Readonly<Record<SiteRule['rule'], string>> = {
-  always: 'Its pages are kept anyway',
-  never: 'Its pages are not kept',
-  'signed-in': 'Gloren checks its pages with your sign-in',
-  likes: 'What you like there goes into your notebook',
-  'no-likes': 'What you like there does not go into your notebook',
-};
-
-function SitesSection({ host }: { host: GlorenHost }) {
-  const [decisions] = useData(
-    host,
-    useCallback(() => host.getDecisions(), [host]),
-    [],
-  );
-  const [rules] = useData(
-    host,
-    useCallback(() => host.getSiteRules(), [host]),
-    [],
-  );
-  const row = (origin: string, says: string, action: string, onClick: () => unknown) => (
-    <li key={`${origin} ${says}`} className="gl-row">
-      <span className="gl-row-link">
-        <span>{origin.replace(/^https:\/\//, '')}</span>
-        <span className="gl-row-host gl-row-says">{says}</span>
-      </span>
-      <button type="button" className="gl-text-button" onClick={() => void onClick()}>
-        {action}
-      </button>
-    </li>
-  );
-  return (
-    <section>
-      <h2>What you decided about sites</h2>
-      {decisions.length + rules.length === 0 && (
-        <p className="gl-quiet">Sites ask first. What you decide will be here.</p>
-      )}
-      <ul className="gl-list">
-        {decisions.map(({ origin, permission, decision }) =>
-          row(
-            origin,
-            `${decision === 'allow' ? 'May' : 'May not'} ${wishOf(permission)}`,
-            'Ask again',
-            () => host.forgetDecision(origin, permission),
-          ),
-        )}
-        {rules.map(({ origin, rule }) =>
-          row(origin, RULES[rule], 'Take back', () => host.forgetSiteRule(origin, rule)),
-        )}
-      </ul>
-    </section>
-  );
-}
-
-function ClearSection({ host }: { host: GlorenHost }) {
-  const [chosen, setChosen] = useState<readonly Clearable[]>(['history', 'cache']);
-  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
-  const toggle = (what: Clearable) => {
-    setState('idle');
-    setChosen(chosen.includes(what) ? chosen.filter((one) => one !== what) : [...chosen, what]);
-  };
-  return (
-    <section>
-      <h2>Delete browsing data</h2>
-      {(Object.entries(CLEAR_LABELS) as [Clearable, string][]).map(([what, label]) => (
-        <label key={what} className="gl-check">
-          <input type="checkbox" checked={chosen.includes(what)} onChange={() => toggle(what)} />
-          {label}
-        </label>
-      ))}
-      <button
-        type="button"
-        className="gl-button"
-        disabled={chosen.length === 0 || state === 'busy'}
-        onClick={async () => {
-          setState('busy');
-          await host.clearData(chosen).then(
-            () => setState('done'),
-            () => setState('idle'),
-          );
-        }}
-      >
-        Delete
-      </button>
-      <output className="gl-quiet">{state === 'done' && 'Deleted.'}</output>
-    </section>
   );
 }

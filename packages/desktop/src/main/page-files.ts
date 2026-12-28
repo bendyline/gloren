@@ -11,7 +11,8 @@ Gloren, a web browser, keeps here how pages looked that a person visited, or ask
 sites/<site>/<page>/<time in UTC>/
   page.md        what the page said, as Markdown, below a few facts about it
   changes.md     what is new or gone since the version before; not there for the first one
-  entries.json   the posts, jobs or links on the page, one on each line. Only for sites that Gloren knows
+  entries.json   the posts, jobs, links or search results on the page, one on each line. Only for sites that Gloren
+                 knows. \`beside\` has what else was there, such as the answer of an AI above the results
   data.json      what the page says about itself: author, dates, JSON-LD
   picture.jpg    the upper part of the page as it looked
 files/           what is needed to show a page again. Only for Gloren.
@@ -31,8 +32,8 @@ search.sqlite    an index of the words in every page.md. Only for Gloren, which 
 
 ## Entries
 
-The table \`entries\` in \`versions.sqlite\` has every post, job and link once, also those that were only on the page while
-the person scrolled. It is the quickest answer to a question about many pages:
+The table \`entries\` in \`versions.sqlite\` has every post, job, link and search result once, also those that were only on
+the page while the person scrolled. It is the quickest answer to a question about many pages:
 
 \`\`\`sql
 SELECT datetime(at / 1000, 'unixepoch'), text, url FROM entries
@@ -42,6 +43,9 @@ WHERE kind = 'post' AND author = 'foobar' ORDER BY at DESC;
 \`url\`, \`author\`, \`title\`, \`text\` and \`at\` are columns; \`fields\` has all of them as JSON, and more. \`first_seen_at\` and
 \`last_seen_at\` say when Gloren saw it, and \`at\` when it was written. Times are milliseconds since 1970. \`sightings\` says on
 which of the \`pages\` an entry was, and \`gone_at\` when a list no longer had it.
+
+The kind \`result\` is what a search engine found, once for each address, and \`answer\` what its AI said, once for each search,
+which is in \`title\`. It has what was said last. An AI makes mistakes, so its answer is no proof of anything.
 
 A post that answers something has whom in \`recipient\`, and in \`parent\` the \`key\` of what it answers on the same \`site\`.
 Either can be missing, and the answered entry may not be here. \`accounts\` has the names of the person who browses, for each

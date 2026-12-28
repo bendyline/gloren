@@ -245,7 +245,7 @@ const signedIn = ({ id, author, text, more = '', at = AT, color = 'none' }: Post
     <button data-testid="reply" aria-label="3 Replies. Reply"></button>
     <button data-testid="like" aria-label="1.2K Likes. Like"></button>
     <a href="/${author}/status/${id}/analytics" aria-label="9184 views. View post analytics">9K</a></div></article>`;
-const quote = `<div role="link" tabindex="0"><div data-testid="User-Name"><span>Somebody</span></div>
+const quote = `<div role="link" tabindex="0"><div data-testid="User-Name"><span>Somebody</span><span>@somebody</span></div>
   <time datetime="2020-01-01T00:00:00.000Z">2020</time><div data-testid="tweetText">What was said before</div></div>`;
 const advertisement = `<article data-testid="tweet"><div data-testid="User-Name"><a href="/shop">Shop</a></div>
   <div data-testid="tweetText">Buy lamps</div><span>Ad</span></article>`;
@@ -300,6 +300,10 @@ test('collects the posts that pass by, also those that leave the page again', as
     views: 9184,
   });
   expect(await kept({ search: 'by:foobar' })).toHaveLength(5);
+  const quoting = (await kept({ search: 'by:mara' })).filter(({ fields }) => fields.quoted);
+  expect(quoting.map(({ fields }) => fields)).toMatchObject([
+    { author: 'mara', quotes: 'somebody', quoted: 'What was said before' },
+  ]);
   // Neither the post that another one quotes, nor what is only an advertisement.
   expect(await kept({ search: 'before' })).toHaveLength(0);
   expect(await kept({ search: 'lamps', kind: 'post' })).toHaveLength(9);

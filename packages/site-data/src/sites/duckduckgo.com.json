@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "site": "duckduckgo.com",
+  "entries": {
+    "examples": [
+      {
+        "url": "https://duckduckgo.com/?q=how+does+a+lighthouse+lens+work",
+        "least": 5
+      }
+    ],
+    "finds": [
+      {
+        "kind": "result",
+        "pages": ["/"],
+        "list": "part",
+        "item": "article[data-testid='result']",
+        "id": {
+          "at": "a[data-testid='result-title-a']",
+          "attribute": "href"
+        },
+        "fields": {
+          "url": {
+            "at": "a[data-testid='result-title-a']",
+            "attribute": "href"
+          },
+          "title": "a[data-testid='result-title-a']",
+          "name": "p:has(+ a[data-testid='result-extras-url-link'])",
+          "text": {
+            "at": "[data-result='snippet']",
+            "without": "span > span:first-child:has(+ span)"
+          }
+        },
+        "beside": [
+          {
+            "kind": "answer",
+            "item": "[data-testid='duckassist-answer-content']",
+            "id": {
+              "from": "address",
+              "parameter": "q"
+            },
+            "fields": {
+              "url": {
+                "from": "address"
+              },
+              "title": {
+                "from": "address",
+                "parameter": "q"
+              },
+              "text": {
+                "without": "a, button"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

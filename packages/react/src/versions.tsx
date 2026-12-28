@@ -16,7 +16,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { EntryCard, useEntryPictures } from './entry-card.tsx';
 import { Icon } from './icons.tsx';
-import { countOf, sizeOf, whenOf } from './text.ts';
+import { countOf, sizeOf, whenInText, whenOf } from './text.ts';
 import { useData } from './use-data.ts';
 
 const SHOWN_VERSIONS = 5;
@@ -291,10 +291,6 @@ function WatchTool({
   );
 }
 
-/** For the middle of a sentence. The names of months keep their capital. */
-const whenInText = (at: number): string =>
-  whenOf(at).replace(/^(?:Today|Yesterday)/, (day) => day.toLowerCase());
-
 export function stateOf(watch: PageWatch): string {
   const { checking, checkedAt, changedAt, problem, signedIn } = watch;
   if (checking) return signedIn ? 'Checking with your sign-in…' : 'Checking…';
@@ -372,7 +368,7 @@ export function VersionSettings({
       <p className="gl-quiet">
         {size.versions === 0
           ? 'Nothing is kept yet.'
-          : `${countOf(size.versions, 'version')} of ${countOf(size.pages, 'page')}${size.entries > 0 ? `, and ${size.entries.toLocaleString()} posts, jobs and links` : ''}: ${sizeOf(size.bytes)} in all. When there is no more room, the oldest versions keep only their text.`}
+          : `${countOf(size.versions, 'version')} of ${countOf(size.pages, 'page')}${size.entries > 0 ? `, and ${size.entries.toLocaleString()} posts, jobs, links and the like` : ''}: ${sizeOf(size.bytes)} in all. When there is no more room, the oldest versions keep only their text.`}
       </p>
       <button
         type="button"

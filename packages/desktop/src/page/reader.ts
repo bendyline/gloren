@@ -8,8 +8,9 @@
 import { asksForSecret, childrenOf, isShown } from './dom.ts';
 
 export { carve } from './carve.ts';
-export { gather, pickPageEntry, readEntries, readPlace } from './entries.ts';
+export { gather, pickEntries, pickPageEntry, readEntries, readPlace } from './entries.ts';
 export { followMarks, marksSince } from './marks.ts';
+export { followPlaces, placesMoved, postsInView, readNearby, showPost } from './places.ts';
 
 const LONGEST = 2_000_000;
 const LONGEST_LINK = 500;

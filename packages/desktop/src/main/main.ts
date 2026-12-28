@@ -4,8 +4,11 @@ import {
   type Command,
   type HostEvent,
   accountRuleFor,
+  actionsFor,
   entryRuleFor,
   isWebUrl,
+  pageAddress,
+  profileOf,
 } from '@bendyline/gloren';
 import {
   BaseWindow,
@@ -20,10 +23,11 @@ import {
   session,
   shell,
 } from 'electron';
+import { Adviser } from './adviser.ts';
 import { AiGate } from './ai-access.ts';
-import { createAssistant, serveAssistant } from './assistant.ts';
+import { createAssistant, loadStandIn, serveAssistant } from './assistant.ts';
 import { EntryPictures } from './entry-pictures.ts';
-import { registerHostMethods } from './host-methods.ts';
+import { registerCardMethods, registerHostMethods } from './host-methods.ts';
 import { LikeKeeper } from './like-keeper.ts';
 import { setApplicationMenu } from './menus.ts';
 import { NotebookHost, glorenHome } from './notebook-host.ts';
@@ -38,6 +42,7 @@ import { loadSiteData } from './site-data.ts';
 import { Space, profileFolder } from './space.ts';
 import { ProfileStore, archiveLimits, parseSavedWindows } from './store.ts';
 import { type Tab, hostOf } from './tab.ts';
+import { gezelTextModel } from './text-model.ts';
 import { userAgent } from './user-agent.ts';
 import { VersionKeeper } from './version-keeper.ts';
 import { GlorenWindow, type WindowApp, type WindowOptions } from './window.ts';
@@ -122,14 +127,18 @@ async function start(): Promise<void> {
   const archive = PageArchive.open(join(folder, 'pages'), archiveLimits(store.getSettings()));
   const search = new PageSearch(archive.folder);
   archive.useIndex(search);
-  const versionsChanged = () => broadcast({ kind: 'data' });
+  /** The tabs show some of it as well: the star, and what is new on a page. */
+  const dataChanged = () => {
+    broadcast({ kind: 'data' });
+    for (const window of windows) window.changed();
+  };
   // Whoever writes the file of a site tries it with this.
   const sites = loadSiteData(app.isPackaged ? undefined : process.env.GLOREN_SITE_DATA);
   const rulesFor = (url: string) => ({
     entries: entryRuleFor(sites, url),
     account: accountRuleFor(sites, url),
   });
-  const keeper = new VersionKeeper(archive, store, rulesFor, versionsChanged);
+  const keeper = new VersionKeeper(archive, store, rulesFor, dataChanged);
   const pictures = new EntryPictures(archive, rulesFor);
   const openInFront = (url: string) => {
     const window = [...windows].findLast(({ kind }) => kind === 'normal') ?? openNormal();
@@ -145,7 +154,7 @@ async function start(): Promise<void> {
     profile,
     signedIn: (origin) => store.checksSignedIn(origin),
     rulesFor,
-    changed: versionsChanged,
+    changed: dataChanged,
     tell({ address, title }, changes) {
       // Only its title is the site's own words, and it says whose it is.
       const notification = new Notification({
@@ -162,26 +171,39 @@ async function start(): Promise<void> {
     },
   });
 
-  // The notebook
+  // The notebook. Gezel, which has the models, also has the one that finds out what notes mean.
 
+  const standIn = app.isPackaged ? undefined : process.env.GLOREN_AI;
+  const assistant = standIn ? await loadStandIn(standIn) : createAssistant(folder, store);
   const notebook = new NotebookHost({
     store,
+    model: gezelTextModel(assistant),
     index: join(folder, 'notebook.sqlite'),
     home: glorenHome(),
     trash: (path) => shell.trashItem(path),
     changed() {
-      notebookChanged();
+      dataChanged();
       likes.retry();
     },
   });
-  const notebookChanged = () => {
-    broadcast({ kind: 'data' });
-    // The star shows what is in it.
-    for (const window of windows) window.changed();
-  };
-  const inNotebook = { notebook, store, archive, rulesFor, changed: notebookChanged };
+  const inNotebook = { notebook, store, archive, rulesFor, changed: dataChanged };
   const memory = new PageMemory(inNotebook);
   const likes = new LikeKeeper(inNotebook);
+
+  // AI
+
+  const gate = new AiGate(store, assistant);
+  const adviser = new Adviser({
+    store,
+    archive,
+    notebook,
+    gate,
+    host: assistant,
+    rulesFor,
+    actionsFor: (url) => actionsFor(sites, url),
+    windows: () => windows,
+    changed: dataChanged,
+  });
 
   // Tabs for the next run
 
@@ -208,11 +230,23 @@ async function start(): Promise<void> {
     pageShown(tab) {
       keeper.shown(tab);
       likes.shown(tab);
+      adviser.shown(tab);
+      const address = tab.page?.ok ? pageAddress(tab.webUrl) : null;
+      if (address && archive.markSeen(address, Date.now())) dataChanged();
+    },
+    unseenChange(url) {
+      const address = pageAddress(url);
+      return address ? archive.unseenChange(address) : null;
     },
     pageTouched: (tab) => likes.pressed(tab),
+    advice: (tab) => adviser.brief(tab),
+    postMarked: (window, id, marks) => adviser.marked(window, id, marks),
+    postsThere: (window, ids) => adviser.there(window, ids),
     windowClosed(window) {
+      // Once for when it is the last one, and once without it for when others are still open.
       if (!quitting) saveNow();
       windows.delete(window);
+      if (!quitting) saveNow();
       // Their hidden windows would keep Gloren open.
       if (windows.size === 0) {
         checks.leave();
@@ -301,13 +335,17 @@ async function start(): Promise<void> {
     'zoom-reset': (window) => window.active?.zoom('reset'),
     'full-screen': ({ window }) => window.setFullScreen(!window.isFullScreen()),
     remember,
+    recommend: (window) => void adviser.recommend(window),
     notebook: (window) => profileWindow(window).showInternal('notebook'),
     bookmarks: (window) => profileWindow(window).showInternal('bookmarks'),
     history: (window) => profileWindow(window).showInternal('history'),
     collection: (window) => profileWindow(window).showInternal('collection'),
     settings: (window) => profileWindow(window).showInternal('settings'),
     downloads: (window) => window.showInternal('downloads'),
-    toolbox: (window) => window.kind !== 'popup' && window.send({ kind: 'toggle-toolbox' }),
+    toolbox: (window) =>
+      window.kind !== 'popup' && window.send({ kind: 'toggle-side', pane: 'toolbox' }),
+    'notebook-pane': (window) =>
+      window.kind === 'normal' && window.send({ kind: 'toggle-side', pane: 'notebook' }),
     'copy-address': (window) => {
       if (window.pageContents) clipboard.writeText(window.pageContents.getURL());
     },
@@ -326,8 +364,9 @@ async function start(): Promise<void> {
     else if (command === 'new-private-window') openPrivate();
     else if (command.startsWith('new-')) openNormal();
   });
-  const assistant = createAssistant(folder, store);
-  const gate = new AiGate(store, assistant);
+  const windowOfCard = (contents: WebContents) =>
+    [...windows].find(({ cards }) => cards.has(contents)) ?? null;
+  registerCardMethods({ windowOfCard, adviser });
   registerHostMethods({
     store,
     folder,
@@ -341,8 +380,11 @@ async function start(): Promise<void> {
     memory,
     gate,
     rulesFor,
+    profileOf: (site, author) => profileOf(sites, site, author),
     openUrl: openInFront,
     windowOf: (contents) => [...windows].find(({ ui }) => ui.webContents === contents) ?? null,
+    windowOfCard,
+    adviser,
     run,
   });
   serveAssistant(assistant, () =>

@@ -26,12 +26,14 @@ export function AddressBar({
   host,
   tab,
   isPrivate,
+  isMac,
   onSuggesting,
   onNote,
 }: {
   host: GlorenHost;
   tab: TabState | null;
   isPrivate: boolean;
+  isMac: boolean;
   /** Something hangs from the address, over the page. */
   onSuggesting: (open: boolean) => void;
   /** Open the notebook with a note. */
@@ -91,19 +93,23 @@ export function AddressBar({
     void host.focusPage();
     input.current?.blur();
   };
-  const take = (choice: Choice | undefined, where: 'here' | 'new-tab') => {
+  /** A pinned tab keeps its page, and only loads it again. One that is still empty has none. */
+  const keepsPage = !!tab?.pinned && tab.internal !== 'newtab';
+  const go = (text: string, inNewTab: boolean) =>
+    host.go(text, inNewTab || (keepsPage && text.trim() !== address) ? 'new-tab' : 'here');
+  const take = (choice: Choice | undefined, inNewTab: boolean) => {
     if (!choice) return;
     if (choice.tabId) void host.activateTab(choice.tabId);
-    else void host.go(choice.text, where);
+    else void go(choice.text, inNewTab);
     leave();
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (choices.length > 0) take(choices[chosen], event.altKey ? 'new-tab' : 'here');
+      if (choices.length > 0) take(choices[chosen], event.altKey);
       else if (address) {
-        void host.go(address, event.altKey ? 'new-tab' : 'here');
+        void go(address, event.altKey);
         leave();
       }
     } else if (event.key === 'Escape') {
@@ -170,14 +176,22 @@ export function AddressBar({
           </span>
         )}
       </div>
-      {tab && tab.zoom !== 1 && <span className="gl-zoom">{Math.round(tab.zoom * 100)}%</span>}
+      {tab && tab.zoom !== 1 && (
+        <span
+          className="gl-zoom"
+          title={`This page is zoomed. ${isMac ? 'Cmd' : 'Ctrl'}+0 resets it to 100%.`}
+        >
+          {Math.round(tab.zoom * 100)}%
+        </span>
+      )}
       {tab && (tab.pinned || tab.internal !== 'newtab') && (
         <IconButton
           name="pin"
-          label={tab.pinned ? 'Unpin this page' : 'Pin this page'}
-          filled={tab.pinned}
-          pressed={tab.pinned}
-          onClick={() => host.setPinned(tab.id, !tab.pinned)}
+          // Off again once the person went on to another page, so that they can pin that one, too.
+          label={tab.atPin ? 'Unpin this page' : 'Pin this page'}
+          filled={tab.atPin}
+          pressed={tab.atPin}
+          onClick={() => host.setPinned(tab.id, !tab.atPin)}
         />
       )}
       {canRemember && (
@@ -223,7 +237,7 @@ export function AddressBar({
               tabIndex={-1}
               aria-selected={index === chosen}
               onMouseMove={() => index !== chosen && setChosen(index)}
-              onClick={(event) => take(choice, event.ctrlKey || event.metaKey ? 'new-tab' : 'here')}
+              onClick={(event) => take(choice, event.ctrlKey || event.metaKey)}
               onKeyDown={onKeyDown}
             >
               {typeof choice.icon === 'string' ? (

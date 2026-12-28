@@ -157,7 +157,7 @@ export function addressParts(value: string): AddressParts {
 
 /** Parameters that say where a person came from, and nothing about the page. */
 const TRACKING =
-  /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|_ga|_gl|ref_src|ref_url)$/i;
+  /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|dclid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|_ga|_gl|srsltid|ref_src|ref_url)$/i;
 
 /**
  * The address that the versions of a page are kept under, so that every way to
@@ -175,6 +175,9 @@ export function pageAddress(value: string): string | null {
   if (telling.length < query.length) url.search = telling.join('&');
   return url.href;
 }
+
+export const isSamePage = (a: string, b: string): boolean =>
+  a === b || (isWebUrl(a) && pageAddress(a) === pageAddress(b));
 
 /** What someone names a page by, such as `example.com/jobs`. Null when it cannot be one. */
 export function namedPage(name: string): string | null {

@@ -17,9 +17,25 @@ goOn = serveIndex<NotebookRequest, NotebookNews>({
       case 'look':
         return notebook.look();
       case 'find':
-        return notebook.find(request.query);
+        return notebook.find(request.query, request.meaning);
       case 'look-up':
-        return notebook.lookUp(request.query);
+        return notebook.lookUp(request.query, request.meaning);
+      case 'related':
+        return notebook.related(request.posts);
+      case 'sources':
+        return notebook.sources(request.text, request.from, request.meaning);
+      case 'unread':
+        return notebook.unread(request.most);
+      case 'learn':
+        return notebook.learn(request.parts);
+      case 'set-added':
+        return notebook.setAdded(request.folders);
+      case 'inspect-to-add':
+        return notebook.inspectToAdd(request.folder);
+      case 'begin':
+        return notebook.begin(request.folder);
+      case 'folder-path':
+        return notebook.folderPath(request.folder);
       case 'get':
         return notebook.get(request.id);
       case 'of-page':
@@ -44,16 +60,16 @@ goOn = serveIndex<NotebookRequest, NotebookNews>({
   },
   work: () => notebook.work(),
   news() {
-    const { state, changes, isComplete } = notebook;
+    const { state, meanings, changes, isComplete } = notebook;
     if (changes === listedAt && isComplete === listed?.isComplete) {
-      return { state, changes, remembered: null };
+      return { state, meanings, changes, remembered: null };
     }
     // It can be long, so it only goes along when it is another one.
     const before = JSON.stringify(listed);
     listed = { pages: notebook.remembered(), isComplete };
     listedAt = changes;
     const isSame = JSON.stringify(listed) === before;
-    return { state, changes, remembered: isSame ? null : listed };
+    return { state, meanings, changes, remembered: isSame ? null : listed };
   },
   close: () => notebook.close(),
 });

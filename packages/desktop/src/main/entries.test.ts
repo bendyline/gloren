@@ -18,13 +18,15 @@ import {
   foundAccount,
   foundEntries,
   foundMarks,
+  foundNearby,
   gatheredEntries,
   pickedEntry,
 } from './entry-rules.ts';
 import { hashOf } from './mhtml.ts';
+import type { NotebookHost } from './notebook-host.ts';
 import { type Look, PageArchive } from './page-archive.ts';
 import { plainLine, sayChanges } from './page-changes.ts';
-import { entryNote, titleOf } from './picked-notes.ts';
+import { entryNote, keepEntry, personNote, titleOf } from './picked-notes.ts';
 import { loadSiteData } from './site-data.ts';
 
 const HOUR = 3_600_000;
@@ -41,9 +43,12 @@ const RULE: EntryRule = {
   item: 'article',
   id: ['a'],
   fields: {},
+  beside: [],
   answers: null,
   marks: {},
   pictures: null,
+  face: null,
+  profile: 'https://x.example/:name',
 };
 const read = (fields: Record<string, string>, more = {}) => ({
   url: HOME,
@@ -51,18 +56,71 @@ const read = (fields: Record<string, string>, more = {}) => ({
   nameless: 0,
   more: false,
   entries: [{ id: '1', fields }],
+  beside: [],
   ...more,
+});
+
+describe('the posts in front of the person', () => {
+  it('are in the order of the page, with what the person did to them', () => {
+    const entries = [
+      { id: '1', fields: { text: 'One' } },
+      { id: '2', fields: { text: 'Two' } },
+      { id: '3', fields: { text: 'Three' } },
+    ];
+    const near = [
+      { id: '3', marks: ['liked', 'followed'] },
+      { id: '1', marks: [] },
+      { id: '9', marks: [] },
+    ];
+    const rules = { entries: RULE, account: { site: 'x.example', name: [] } };
+    const nearby = { entries: read({}, { items: 3, entries }), near, account: 'keeper' };
+    const { posts, account } = foundNearby(nearby, rules, NOW);
+    expect(posts.map(({ id, marks, fields }) => [id, marks, fields.text])).toEqual([
+      ['3', ['liked'], 'Three'],
+      ['1', [], 'One'],
+    ]);
+    expect(account).toBe('keeper');
+    expect(foundNearby({ near: 'all' }, rules, NOW)).toEqual({ posts: [], account: null });
+  });
+
+  it('come with what they answer, also where that is out of view', () => {
+    const entries = [
+      { id: '1', fields: { author: 'Keeper', text: 'The lamp is lit' } },
+      { id: '2', fields: { author: 'mara', text: 'Why?', parent: '1' } },
+      { id: '3', fields: { author: 'mara', text: 'Is it?', to: 'dusk', parent: '99' } },
+      { id: '4', fields: { author: 'mara', text: 'Fog', parent: '99' } },
+    ];
+    const near = ['2', '3', '4'].map((id) => ({ id, marks: [] }));
+    const rules = { entries: RULE, account: { site: 'x.example', name: [] } };
+    const nearby = { entries: read({}, { items: 4, entries }), near, account: 'keeper' };
+    expect(foundNearby(nearby, rules, NOW).posts.map(({ answers }) => answers)).toEqual([
+      { author: 'Keeper', own: true, words: 'The lamp is lit' },
+      { author: 'dusk', own: false, words: null },
+      null,
+    ]);
+  });
+
+  it('say in what language they were written, however the site puts it', () => {
+    const said = (fields: Record<string, string>) =>
+      foundEntries(read({ text: 'Fog', ...fields }), RULE, NOW)?.entries[0]?.fields;
+    expect(said({ language: 'en-GB', translated: 'Chinese\nShow original' })).toEqual({
+      ...{ text: 'Fog', language: 'en', translated: 'zh' },
+    });
+    expect(said({ language: 'und' })).toEqual({ text: 'Fog' });
+  });
 });
 
 describe('an entry for the notebook', () => {
   const url = 'https://pics.example/1.jpg';
   const picture = { url, savedAs: url, alt: 'A lamp' };
+  const face = { url: 'https://pics.example/mara.jpg', savedAs: 'https://pics.example/mara.jpg' };
   const picked = (more: object = {}) =>
     pickedEntry(
       {
         id: '7',
         fields: { text: 'x'.repeat(9_000), likes: '3', at: '2026-11-30' },
         pictures: [picture],
+        face,
         ...more,
       },
       RULE,
@@ -74,16 +132,21 @@ describe('an entry for the notebook', () => {
       id: '7',
       fields: { text: 'x'.repeat(9_000), likes: 3, at: Date.UTC(2026, 10, 30) },
       pictures: [picture],
+      face,
     });
     const strange = [{ ...picture, url: 'file:///c:/x.png' }, picture];
     expect(picked({ pictures: strange })?.pictures).toEqual([picture]);
+    const script = { url: 'javascript:alert(1)', savedAs: '' };
+    expect(picked({ face: script })?.face).toBeNull();
+    expect(picked({ face: null })?.face).toBeNull();
+    expect(picked({ face: 7 })).toBeNull();
     expect(picked({ fields: { salary: '1' } })).toBeNull();
     expect(picked({ id: '' })).toBeNull();
     expect(pickedEntry(null, RULE)).toBeNull();
   });
 
   it('comes with what the person did to it', () => {
-    const one = { id: '7', fields: { text: 'Light' }, pictures: [] };
+    const one = { id: '7', fields: { text: 'Light' }, pictures: [], face: null };
     expect(foundMarks({ liked: [one, { id: 8 }], unliked: ['9'] }, RULE)).toEqual({
       liked: [one],
       unliked: ['9'],
@@ -93,18 +156,47 @@ describe('an entry for the notebook', () => {
   });
 
   it('gets a title from its first words, and an id that all computers give it', () => {
-    const said = (text: string) => titleOf({ id: '7', fields: { text }, pictures: [] });
+    const said = (text: string) => titleOf({ id: '7', fields: { text }, pictures: [], face: null });
     expect(said('\n \nTwo  lamps\nand more')).toBe('Two lamps');
     expect(said(`${'lamp '.repeat(20)}end`)).toBe(`${'lamp '.repeat(16).trim()}…`);
     expect(said('x'.repeat(200))).toBe(`${'x'.repeat(80)}…`);
     const fields = { author: 'mara', url: 'https://x.example/mara/7', at: NOW };
-    const entry = { id: '7', fields, pictures: [] };
+    const entry = { id: '7', fields, pictures: [], face: null };
     expect(entryNote(entry, RULE, HOME)).toEqual({
       ...{ id: 'x.example/post/7', kind: 'post', title: 'mara, 7' },
       ...{ source: 'https://x.example/mara/7', author: 'mara', name: null, to: null },
       publishedAt: NOW,
     });
     expect(entryNote({ ...entry, fields: { text: 'a' } }, RULE, HOME).source).toBe(HOME);
+  });
+
+  it('brings along who wrote it, as far as the page says that', async () => {
+    const fields = { author: 'mara', name: 'Mara Dusk', text: 'Two lamps' };
+    const entry = { id: '7', fields, pictures: [picture], face };
+    const about = {
+      ...{ id: 'x.example/person/mara', kind: 'person', title: 'Mara Dusk' },
+      ...{ source: 'https://x.example/mara', author: 'mara', name: 'Mara Dusk' },
+    };
+    expect(personNote(entry, RULE)).toEqual(about);
+    const unknown = { ...RULE, profile: null };
+    expect(personNote({ ...entry, fields: { author: 'mara' } }, unknown)).toEqual({
+      ...{ ...about, title: 'mara', name: null, source: undefined },
+    });
+    expect(personNote({ ...entry, fields: { name: 'Mara Dusk' } }, RULE)).toBeNull();
+
+    const kept: unknown[][] = [];
+    const notebook = { keep: async (...all: unknown[]) => void kept.push(all) };
+    const keep = (one: typeof entry, loaded: { url: string; body: Uint8Array }[]) =>
+      keepEntry(notebook as unknown as NotebookHost, entryNote(one, RULE, HOME), one, RULE, loaded);
+    const body = new Uint8Array([1]);
+    const loaded = [url, face.url].map((url) => ({ url, body }));
+    await keep(entry, loaded);
+    // Only their own picture goes with them. Without it, there is nothing to save yet.
+    const shown = { kind: 'post', text: '', pictures: [{ url: face.url, alt: 'Mara Dusk' }] };
+    expect(kept[1]).toEqual([about, shown, [{ url: face.url, body }]]);
+    await keep(entry, loaded.slice(0, 1));
+    expect(kept[3]).toEqual([about, null, []]);
+    expect(kept).toHaveLength(4);
   });
 });
 
@@ -149,8 +241,36 @@ describe('what a page says about an entry', () => {
     expect(foundEntries(read({ text: 'one' }), null)).toBeNull();
     const odd = [{ id: 1, fields: {} }, { id: '2', fields: { text: 3 } }, null];
     expect(foundEntries(read({}, { entries: odd }), RULE)).toBeNull();
-    expect(gatheredEntries([{ url: HOME, entries: odd }], RULE)).toEqual([]);
+    expect(gatheredEntries([{ url: HOME, kind: 'post', entries: odd }], RULE)).toEqual([]);
     expect(gatheredEntries('all', RULE)).toEqual([]);
+  });
+
+  it('comes with what is beside the list', () => {
+    const answer = (fields: object, id = 'lamps') => ({
+      kind: 'answer',
+      entries: [{ id, fields }],
+    });
+    const beside = (...lists: object[]) =>
+      foundEntries(read({ text: 'one' }, { beside: lists }), RULE)?.beside;
+    const entry = { id: 'lamps', fields: { title: 'lamps', text: 'They glow.' } };
+    expect(beside(answer({ ...entry.fields, likes: '3' }))).toEqual([
+      { kind: 'answer', entries: [entry] },
+    ]);
+    // It is still on its way, or not what a rule can find.
+    expect(beside(answer({ title: 'lamps' }), { kind: 'recipe', entries: [entry] })).toEqual([]);
+
+    const rule = { ...RULE, beside: [{ ...RULE, kind: 'answer' as const }] };
+    const gathered = [
+      { url: HOME, kind: 'answer', entries: [entry] },
+      { url: HOME, kind: 'recipe', entries: [entry] },
+    ];
+    expect(gatheredEntries(gathered, rule)).toMatchObject([
+      { url: HOME, found: { kind: 'answer', complete: false, entries: [entry] } },
+    ]);
+    expect(gatheredEntries(gathered, RULE)).toEqual([]);
+    // Without the answer, it still is the same list.
+    const hash = (one: EntryRule) => foundEntries(read({ text: 'one' }), one)?.rule;
+    expect(hash(rule)).toBe(hash(RULE));
   });
 
   it('counts for nothing when the rule fits no longer', () => {
@@ -192,6 +312,7 @@ const jobs = (...entries: Entry[]): FoundEntries => ({
   complete: true,
   latest: false,
   entries,
+  beside: [],
 });
 const post = (id: string, text: string, more = {}): Entry => ({
   id,
@@ -204,6 +325,7 @@ const posts = (...entries: Entry[]): FoundEntries => ({
   complete: false,
   latest: false,
   entries,
+  beside: [],
 });
 /** As on a profile: each with the hour it was written at, and the latest first. */
 const profile = (...entries: (readonly [id: string, hour: number])[]): FoundEntries => ({
@@ -288,6 +410,8 @@ describe('comparing entries', () => {
   it('writes lines that a title cannot break out of', () => {
     const line = entryLine('job', job('1', 'Keeper](https://evil.example) [x'), CAREERS);
     expect(line).toBe('Keeper](https://evil.example) [x, Seattle');
+    const answer = { id: 'q', fields: { title: 'lamps', text: 'They\nglow.', url: CAREERS } };
+    expect(entryLine('answer', answer, CAREERS)).toBe('[lamps](/careers): They glow.');
     const long = entryLine('post', post('1', `a\n${'b'.repeat(900)}`), HOME);
     expect(long.length).toBeLessThan(260);
     expect(plainLine(long)).toMatch(/^@mara: a b+…$/);
@@ -303,6 +427,10 @@ it('keeps the entries of a version in a file that can be read again', () => {
   expect(file).toContain('"at":"2026-12-01T09:00:00.000Z"');
   expect(file.split('\n').filter((line) => line.includes('"id"'))).toHaveLength(2);
   expect(entriesIn(file)).toEqual(found);
+  const answer = { id: 'lamps', fields: { title: 'lamps', text: 'They glow.' } };
+  const both = { ...found, beside: [{ kind: 'answer', entries: [answer] } as const] };
+  expect(entriesIn(entriesFile(both))).toEqual(both);
+  expect(entriesIn(entriesFile(both).replace('"answer"', '"recipe"'))).toEqual(found);
   // As an older Gloren wrote it.
   expect(entriesIn(file.replace(/\n {2}"latest": false,/, ''))).toEqual(found);
   expect(entriesIn('{"entries": [')).toBeNull();
@@ -366,6 +494,30 @@ describe('the archive', () => {
     });
     expect(filesOf('changes.md')[0]).toContain('## New jobs (1)\n\n- [Diver](/jobs/3), Seattle');
     expect(filesOf('entries.json')).toHaveLength(2);
+  });
+
+  it('keeps what is beside the list, and compares only the list', async () => {
+    const list = (text: string, ...entries: Entry[]): FoundEntries => ({
+      ...jobs(...entries),
+      beside: text
+        ? [{ kind: 'answer', entries: [{ id: 'lamps', fields: { title: 'lamps', text } }] }]
+        : [],
+    });
+    const first = await archive.keep(look(list('', job('1', 'Keeper')), 0));
+    // It often comes late, and in other words each time.
+    const same = await archive.keep(look(list('They glow.', job('1', 'Keeper')), 1));
+    expect(same).toMatchObject({ kind: 'same', version: first.version });
+    expect(filesOf('entries.json')).toHaveLength(1);
+    expect(filesOf('entries.json')[0]).toContain('They glow.');
+    await archive.keep(look(list('They shine.', job('1', 'Keeper'), job('2', 'Cook')), 2));
+    expect(find({ kind: 'answer' })).toMatchObject([
+      { fields: { text: 'They shine.' }, firstSeenAt: NOW + HOUR, goneAt: null },
+    ]);
+    // It is not gone when the list is all there is and an AI has nothing to say today.
+    const next = await archive.keep(look(list('', job('2', 'Cook')), 3));
+    expect(next.changes).toMatchObject({ kind: 'job', addedCount: 0, removedCount: 1 });
+    expect(find({ kind: 'answer' })[0]?.goneAt).toBeNull();
+    expect(archive.countEntries(CAREERS)).toBe(2);
   });
 
   it('remembers when each was there, and that it is gone', async () => {
@@ -773,7 +925,8 @@ describe('the archive', () => {
     await archive.close();
     const db = new DatabaseSync(join(archive.folder, 'versions.sqlite'));
     db.exec(
-      'DROP TABLE accounts; DROP TABLE sightings; DROP TABLE entries; PRAGMA user_version = 1;',
+      `DROP TABLE accounts; DROP TABLE sightings; DROP TABLE entries;
+       ALTER TABLE watches DROP COLUMN seen_at; PRAGMA user_version = 1;`,
     );
     db.close();
     archive = new PageArchive(archive.folder, { versionsPerPage: 50, bytes: 1e9 });
@@ -789,7 +942,8 @@ describe('the archive', () => {
     const db = new DatabaseSync(join(archive.folder, 'versions.sqlite'));
     db.exec(
       `DROP TABLE accounts; DROP INDEX entries_by_key; ALTER TABLE entries DROP COLUMN parent;
-       ALTER TABLE entries DROP COLUMN recipient; PRAGMA user_version = 2;`,
+       ALTER TABLE entries DROP COLUMN recipient; ALTER TABLE watches DROP COLUMN seen_at;
+       PRAGMA user_version = 2;`,
     );
     db.close();
     archive = new PageArchive(archive.folder, { versionsPerPage: 50, bytes: 1e9 });

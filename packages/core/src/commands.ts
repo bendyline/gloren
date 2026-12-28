@@ -32,6 +32,7 @@ export const COMMANDS = [
   'zoom-reset',
   'full-screen',
   'remember',
+  'recommend',
   'bookmarks',
   'history',
   'notebook',
@@ -39,6 +40,7 @@ export const COMMANDS = [
   'downloads',
   'settings',
   'toolbox',
+  'notebook-pane',
   'view-source',
   'developer-tools',
 ] as const;

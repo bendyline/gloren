@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { dialog } from 'electron';
 import type { NotebookHost } from './notebook-host.ts';
 import type { GlorenWindow } from './window.ts';
@@ -34,7 +34,9 @@ export async function moveNotebook(window: GlorenWindow, notebook: NotebookHost)
   if (there === 'other') throw new Error(`There is something else in ${folder}.`);
   if (there === 'same') throw new Error('The notebook is already there.');
   if (there === 'overlapping') {
-    throw new Error('This folder is in the present one, or around it. Choose another one.');
+    throw new Error(
+      'This folder is in the present one or in one that you added, or around it. Choose another one.',
+    );
   }
   const isSure = await window.confirm(
     there === 'notebook' ? 'Join the two notebooks?' : 'Move the notebook?',
@@ -50,6 +52,26 @@ export async function moveNotebook(window: GlorenWindow, notebook: NotebookHost)
     detail: `The folder where it was could not go to the ${BIN}, and is still there:\n${left}`,
     buttons: ['OK'],
   });
+}
+
+/** Let the person choose a folder from elsewhere. Returns its id, or null when they changed their mind. */
+export async function addFolder(
+  window: GlorenWindow,
+  notebook: NotebookHost,
+): Promise<string | null> {
+  const chosen = await choose(window, 'Which folder should be in the notebook, too?', 'Choose');
+  if (!chosen) return null;
+  const count = await notebook.inspectToAdd(chosen);
+  const has =
+    count === 0
+      ? 'It has no notes yet: no Markdown and no text files.'
+      : `It has ${count === 1 ? '1 note' : `${count.toLocaleString()} notes`}: Markdown and text files.`;
+  const isSure = await window.confirm(
+    `Add “${basename(chosen) || chosen}” to the notebook?`,
+    `${chosen}\n\n${has} They stay where they are, and change only when you change them. Where you allowed AI to look through your notebook, it finds them there, too, and takes them for your own words.`,
+    'Add',
+  );
+  return isSure ? notebook.addFolder(chosen) : null;
 }
 
 /** The folder is not where it was. Perhaps the person renamed it, or its drive is not connected. */

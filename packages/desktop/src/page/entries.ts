@@ -1,4 +1,11 @@
-import { type EntryRule, type Place, takeFrom } from '@bendyline/gloren';
+import {
+  type EntryKind,
+  type EntryRule,
+  type Place,
+  pageAddress,
+  profileAt,
+  takeFrom,
+} from '@bendyline/gloren';
 import { type Answer, type Memory, findAnswers, newMemory } from './answers.ts';
 import { type PictureName, childrenOf, isShown, nameOf } from './dom.ts';
 
@@ -19,18 +26,33 @@ export interface EntryRead {
   readonly fields: Readonly<Record<string, string>>;
 }
 
-export interface EntriesRead {
+/** Entries of one kind. */
+export interface ListRead {
+  readonly kind: EntryKind;
+  readonly entries: readonly EntryRead[];
+}
+
+export interface EntriesRead extends ListRead {
   readonly url: string;
   /** How many elements the rule took for entries, and how many of them have no id. */
   readonly items: number;
   readonly nameless: number;
   /** Whether there are more on other pages, or more than could be read. */
   readonly more: boolean;
-  readonly entries: readonly EntryRead[];
+  /** What else the rule finds on the page. */
+  readonly beside: readonly ListRead[];
 }
 
 /** Follow a rule on the page as it is now. */
-export function readEntries(rule: EntryRule, memory = memoryOf(rule)): EntriesRead {
+export const readEntries = (rule: EntryRule): EntriesRead => ({
+  ...readList(rule, memoryOf(rule)),
+  beside: rule.beside.map((one) => {
+    const { kind, entries } = readList(one, newMemory());
+    return { kind, entries };
+  }),
+});
+
+function readList(rule: EntryRule, memory: Memory): Omit<EntriesRead, 'beside'> {
   const until = performance.now() + LONGEST_MS;
   const entries = new Map<string, EntryRead>();
   const found = all(document, rule.item);
@@ -45,7 +67,7 @@ export function readEntries(rule: EntryRule, memory = memoryOf(rule)): EntriesRe
       break;
     }
     items += 1;
-    const id = firstValue(rule.id, item, rule.item);
+    const id = idOf(rule, item);
     if (!id) nameless += 1;
     // The same job can be in the lists of two teams.
     if (!id || entries.has(id)) continue;
@@ -59,7 +81,14 @@ export function readEntries(rule: EntryRule, memory = memoryOf(rule)): EntriesRe
     if (parent) fields.parent = parent;
     entries.set(id, { id, fields });
   }
-  return { url: location.href, items, nameless, more, entries: [...entries.values()] };
+  const { href: url } = location;
+  return { url, kind: rule.kind, items, nameless, more, entries: [...entries.values()] };
+}
+
+/** What tells an entry from others. An address does so without what only says how one came to it. */
+function idOf({ id: places, item: items }: EntryRule, item: Element): string | null {
+  const id = firstValue(places, item, items);
+  return id && (pageAddress(id) ?? id);
 }
 
 /** A picture of an entry, or of a film in it. */
@@ -69,6 +98,8 @@ export interface PictureRead extends PictureName {
 
 export interface PickedEntry extends EntryRead {
   readonly pictures: readonly PictureRead[];
+  /** Of whoever wrote it. */
+  readonly face: PictureName | null;
 }
 
 /** Some entries, with their whole text and their pictures. */
@@ -83,6 +114,7 @@ export function pickEntries(rule: EntryRule, ids: ReadonlySet<string>): PickedEn
         ...entry,
         fields: text ? { ...entry.fields, text } : entry.fields,
         pictures: item && rule.pictures ? picturesIn(item, rule.pictures, rule.item) : [],
+        face: item && faceIn(item, rule, entry.fields.author),
       };
     });
 }
@@ -108,6 +140,23 @@ function picturesIn(item: Element, pictures: string, items: string): PictureRead
   return [...found.values()];
 }
 
+function faceIn(
+  item: Element,
+  { face, profile, item: items }: EntryRule,
+  author: string | undefined,
+): PictureName | null {
+  if (!face || !author) return null;
+  const theirs = profile && new URL(profileAt(profile, author));
+  const found = ownIn(item, face, items).find((element): element is HTMLImageElement => {
+    // Next to them, an entry can show others, such as who shared it. The site can have several hosts.
+    const link = element.closest('a');
+    const isTheirs =
+      !link || !theirs || link.pathname + link.search === theirs.pathname + theirs.search;
+    return element instanceof HTMLImageElement && isTheirs;
+  });
+  return found ? nameOf(found) : null;
+}
+
 /** What fits in an entry, but not in another one that is in it. */
 export const ownIn = (item: Element, selector: string, items: string): Element[] =>
   all(item, selector).filter((element) => element.closest(items) === item);
@@ -115,16 +164,17 @@ export const ownIn = (item: Element, selector: string, items: string): Element[]
 /** All entries on the page, each with its id. */
 export const itemsOf = (rule: EntryRule): [id: string, item: Element][] =>
   all(document, rule.item).flatMap((item) => {
-    const id = firstValue(rule.id, item, rule.item);
+    const id = idOf(rule, item);
     return id ? [[id, item] as [string, Element]] : [];
   });
 
 /** What each entry answers, if the rule says how to tell. */
 function answersOf(
-  { answers, id, fields, item: selector }: EntryRule,
+  rule: EntryRule,
   items: readonly Element[],
   memory: Memory,
 ): ReadonlyMap<Element, Answer> {
+  const { answers, fields, item: selector } = rule;
   if (!answers) return new Map();
   const value = (places: readonly Place[], item: Element | null) =>
     item ? firstValue(places, item, selector) : readPlace(places);
@@ -133,7 +183,7 @@ function answersOf(
       rule: answers,
       items,
       value,
-      idOf: (item) => value(id, item),
+      idOf: (item) => idOf(rule, item),
       authorOf: (item) => value(fields.author ?? [], item),
       outerOf: (item) => item.parentElement?.closest(selector) ?? null,
       find: (wanted, item) =>
@@ -180,6 +230,7 @@ type Look = Exclude<Place, string>;
 
 function valueAt(place: Look, item: Element, items: string | null, longest: number): string | null {
   const { from = 'item', around, at } = place;
+  if (from === 'address') return taken(location.href, place);
   let root: Element | Document | null =
     from === 'page' ? document : from === 'next' ? item.nextElementSibling : item;
   if (around) root = item.closest(around);
@@ -189,7 +240,7 @@ function valueAt(place: Look, item: Element, items: string | null, longest: numb
     root !== item || items === null || element.closest(items) === item;
   const found = at ? all(root, at).filter(isOwn) : root instanceof Element ? [root] : [];
   // Only where a value has to look a certain way, one that does not is passed over.
-  const isChoosy = place.starts || place.path || place.parameter;
+  const isChoosy = place.starts || place.path || place.parameter || place.base64 !== undefined;
   for (const element of isChoosy ? found : found.slice(0, 1)) {
     const value = valueIn(element, place, longest);
     if (value) return value;
@@ -197,13 +248,19 @@ function valueAt(place: Look, item: Element, items: string | null, longest: numb
   return null;
 }
 
-function valueIn(
-  element: Element,
-  { without, attribute, starts, path, parameter, snowflake, zone }: Look,
-  longest: number,
+function valueIn(element: Element, place: Look, longest: number): string | null {
+  const { attribute, without } = place;
+  const value = attribute ? element.getAttribute(attribute) : textOf(element, without, longest);
+  const isAddress = attribute === 'href' || attribute === 'src';
+  return taken(value && isAddress ? absolute(value) : value, place);
+}
+
+/** The part of a value that is meant. */
+function taken(
+  found: string | null,
+  { starts, path, parameter, base64, snowflake, zone }: Look,
 ): string | null {
-  let value = attribute ? element.getAttribute(attribute) : textOf(element, without, longest);
-  if (value && (attribute === 'href' || attribute === 'src')) value = absolute(value);
+  let value = found;
   if (value && starts) value = value.startsWith(starts) ? value.slice(starts.length) : null;
   if (value && (path || parameter)) {
     const url = absolute(value);
@@ -211,9 +268,22 @@ function valueIn(
     const { pathname, searchParams } = new URL(url);
     value = path ? takeFrom(path, pathname) : searchParams.get(parameter ?? '');
   }
+  if (value && base64 !== undefined) value = unpacked(value, base64);
   if (value && snowflake) return timeIn(value, snowflake);
   // It ends with the minutes or seconds.
   return value && zone && /\d:\d{2}(?:\.\d+)?$/.test(value) ? `${value}${zone}` : value;
+}
+
+/** What was packed as base64 behind a few letters. Null when it was not. */
+function unpacked(value: string, start: string): string | null {
+  if (!value.startsWith(start)) return null;
+  try {
+    const packed = value.slice(start.length).replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(packed), (one) => one.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 const absolute = (url: string): string | null =>
@@ -264,8 +334,8 @@ interface Gathering {
   readonly rule: string;
   readonly url: string;
   readonly observer: MutationObserver;
-  /** What was found since somebody asked last. */
-  readonly found: Map<string, EntryRead>;
+  /** What was found since somebody asked last, by its kind and its id. */
+  readonly found: Map<string, { readonly kind: EntryKind; readonly entry: EntryRead }>;
   /** What was handed over already, as text. */
   readonly given: Map<string, string>;
   readonly memory: Memory;
@@ -282,9 +352,8 @@ function memoryOf(rule: EntryRule): Memory {
   return isSame ? known.memory : newMemory();
 }
 
-export interface Gathered {
+export interface Gathered extends ListRead {
   readonly url: string;
-  readonly entries: readonly EntryRead[];
 }
 
 /**
@@ -304,10 +373,14 @@ export function gather(rule: EntryRule): Gathered[] {
   if (now) now.askedAt = Date.now();
   // The page before may have left something, just before the person went on.
   return [...(goesOn ? [] : [before]), now].flatMap((one) => {
-    if (!one || one.found.size === 0) return [];
-    const entries = [...one.found.values()];
+    if (!one) return [];
+    const lists = Map.groupBy(one.found.values(), ({ kind }) => kind);
     one.found.clear();
-    return [{ url: one.url, entries }];
+    return [...lists].map(([kind, found]) => ({
+      url: one.url,
+      kind,
+      entries: found.map(({ entry }) => entry),
+    }));
   });
 }
 
@@ -323,11 +396,14 @@ function begin(rule: EntryRule, text: string): Gathering {
       if (world.glorenGathering === gathering) world.glorenGathering = undefined;
       return;
     }
-    for (const entry of readEntries(rule, gathering.memory).entries) {
-      const said = JSON.stringify(entry);
-      if (gathering.given.get(entry.id) === said) continue;
-      gathering.given.set(entry.id, said);
-      gathering.found.set(entry.id, entry);
+    for (const one of [rule, ...rule.beside]) {
+      for (const entry of readList(one, gathering.memory).entries) {
+        const name = `${one.kind} ${entry.id}`;
+        const said = JSON.stringify(entry);
+        if (gathering.given.get(name) === said) continue;
+        gathering.given.set(name, said);
+        gathering.found.set(name, { kind: one.kind, entry });
+      }
     }
   };
   const observer = new MutationObserver(() => {
@@ -342,7 +418,9 @@ function begin(rule: EntryRule, text: string): Gathering {
     memory: newMemory(),
     askedAt: Date.now(),
   };
-  observer.observe(document, { subtree: true, childList: true });
+  // An answer is written while one looks. On a mere list, only counters and clocks change like that.
+  const characterData = rule.beside.length > 0;
+  observer.observe(document, { subtree: true, childList: true, characterData });
   look();
   return gathering;
 }

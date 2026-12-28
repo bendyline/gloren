@@ -8,7 +8,7 @@ import {
   readNote,
   tagsOf,
 } from './note-file.ts';
-import { entryNoteId, pageNoteId } from './note-names.ts';
+import { entryNoteId, pageNoteId, personIn, personNoteId } from './note-names.ts';
 
 const AT = Date.UTC(2026, 11, 27, 10, 12);
 const page: NewNote = {
@@ -66,7 +66,23 @@ A lamp should be no brighter than the room needs.
       tags: ['lamps', 'in the hall'],
       own: 'Try this one for the hallway.',
       saved,
+      isClipping: false,
     });
+  });
+
+  it('can come from another program', () => {
+    const blog = '---\ntitle: Oil\ndate: 2024-03-01\n---\n\nBurns.\n';
+    expect(readNote(blog)).toMatchObject({
+      ...{ title: 'Oil', own: 'Burns.', isClipping: false },
+      // For the person, that day begins where they are.
+      publishedAt: new Date(2024, 2, 1).getTime(),
+    });
+    // Its title is where the blog has it, and not twice.
+    expect(editNote(blog, { title: 'Wax' })).toBe(blog.replace('Oil', 'Wax'));
+    expect(editNote('Burns.\n', { title: 'Wax' })).toBe('# Wax\n\nBurns.\n');
+    // Saved from a page, so none of it is by the person.
+    const clipping = '---\nsource: https://lamps.example/\n---\nBurns.';
+    expect(readNote(clipping)).toMatchObject({ own: 'Burns.', isClipping: true });
   });
 
   it('says that only the link was kept', () => {
@@ -186,6 +202,14 @@ describe('names', () => {
     expect(pageNoteId('about:blank')).toBeNull();
   });
 
+  it('say who a person is', () => {
+    const id = personNoteId('x.com', 'foobar');
+    expect(personIn(id)).toEqual({ site: 'x.com', author: 'foobar' });
+    for (const other of ['x.com/post/1', 'x.com/person/', 'file/a/person/b', 'note/1']) {
+      expect(personIn(other)).toBeNull();
+    }
+  });
+
   it('make places that every file system takes', () => {
     const post: NewNote = {
       id: entryNoteId('x.com', 'post', '2118719281038770389'),
@@ -201,6 +225,14 @@ describe('names', () => {
     expect(placeOf({ ...page, id: '127.0.0.1:80/page/00000000', title: '///' })).toBe(
       'pages/127.0.0.1 80/(00000000).md',
     );
+    const person = (author: string) =>
+      placeOf({ id: personNoteId('x.com', author), kind: 'person', title: 'Foo Lamps', author });
+    expect(person('foobar')).toBe('people/x.com/foobar.md');
+    // On Windows, the first two would be one file, and the last ones no files at all.
+    expect(person('FooBar')).toMatch(/^people\/x\.com\/FooBar [0-9a-f]{6}\.md$/);
+    expect(person('Foobar')).not.toBe(person('FooBar'));
+    expect(person('con')).toMatch(/^people\/x\.com\/_con [0-9a-f]{6}\.md$/);
+    expect(person('../../x')).toMatch(/^people\/x\.com\/x [0-9a-f]{6}\.md$/);
     expect(placeOf({ id: 'note/1', kind: 'note', title: 'CON' })).toBe('notes/_CON.md');
     expect(placeOf({ id: 'note/1', kind: 'note', title: '...' })).toBe('notes/Note.md');
   });

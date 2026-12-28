@@ -1,4 +1,4 @@
-import type { EntryRule, PictureSize } from '@bendyline/gloren';
+import { type EntryRule, type PictureSize, ruleForKind } from '@bendyline/gloren';
 import { BrowserWindow, type WebContents, nativeTheme } from 'electron';
 import { z } from 'zod';
 import { COPY_PREFERENCES, type OpenCopy, copySession } from './copy-session.ts';
@@ -63,10 +63,10 @@ export class EntryPictures {
   /** A `data:` image, or null when no version has the entry any more. */
   async get(entry: number, preferred: number | null, size: PictureSize): Promise<string | null> {
     const found = await this.#archive.versionWith(entry, preferred);
-    const rule = found && this.#rulesFor(found.url).entries;
+    const rule = found && ruleForKind(this.#rulesFor(found.url).entries, found.kind);
     if (!found || !rule) return null;
     const { version, key: id } = found;
-    const name = JSON.stringify([version, id, size, nativeTheme.shouldUseDarkColors]);
+    const name = JSON.stringify([version, rule.kind, id, size, nativeTheme.shouldUseDarkColors]);
     const known = this.#pictures.get(name);
     if (known) return known;
     const picture = new Promise<string | null>((done) => {

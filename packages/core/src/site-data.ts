@@ -12,6 +12,7 @@ import {
   entryRuleProblems,
   entryRulesOf,
   placesOf,
+  profileAt,
   ruleForPath,
 } from './entry-rules.ts';
 
@@ -29,6 +30,44 @@ const AccountSchema = z.strictObject({
   name: PlacesSchema,
 });
 
+const isWholeAddress = (address: string): boolean => /^https?:\/\/[^\s/]+\/\S*$/.test(address);
+
+/** What holds for everybody who has an account on the site. */
+const PeopleSchema = z.strictObject({
+  /** The address of somebody's own page, with `:name` for their name as in the field `author`. */
+  page: z
+    .string()
+    .max(500)
+    .refine(
+      (page) => page.split(':name').length === 2 && isWholeAddress(profileAt(page, 'a')),
+      'has to be a whole address, with ":name" in it once',
+    ),
+});
+
+const Composer = z
+  .string()
+  .max(500)
+  .refine(
+    (address) => address.split(':text').length === 2 && isWholeAddress(address),
+    'has to be a whole address, with ":text" in it once',
+  );
+
+/**
+ * What a person can do with posts on the site, for what AI recommends. Gloren never does it itself:
+ * it opens the site's own form with a draft in it, at an address that the site documents.
+ */
+const ActionsSchema = z.strictObject({
+  /** The form for a reply, with `:id` for the post and `:text` for the draft. */
+  reply: Composer.refine(
+    (address) => address.split(':id').length === 2,
+    'has to have ":id" in it once',
+  ).optional(),
+  /** The form for a post of their own. */
+  post: Composer.optional(),
+  /** How many characters a post can have. */
+  longest: z.number().int().min(1).max(100_000).optional(),
+});
+
 /** The file of one site. */
 export const SiteFileSchema = z.strictObject({
   format: z.literal(SITE_DATA_FORMAT),
@@ -38,6 +77,8 @@ export const SiteFileSchema = z.strictObject({
   hosts: z.array(Host).min(1).max(50).optional(),
   entries: EntryRulesSchema.optional(),
   account: AccountSchema.optional(),
+  people: PeopleSchema.optional(),
+  actions: ActionsSchema.optional(),
 });
 export type SiteFile = z.infer<typeof SiteFileSchema>;
 
@@ -46,6 +87,8 @@ const AnySiteFile = z.object({
   ...SiteFileSchema.shape,
   entries: z.unknown().optional(),
   account: z.unknown().optional(),
+  people: z.unknown().optional(),
+  actions: z.unknown().optional(),
 });
 
 /** Where a site says who is signed in. */
@@ -54,15 +97,39 @@ export interface AccountRule {
   readonly name: readonly Place[];
 }
 
+/** What a person can do with posts on a site. */
+export interface SiteActions {
+  /** Addresses for `composerAt`. Null where the person has to copy a draft by hand. */
+  readonly reply: string | null;
+  readonly post: string | null;
+  readonly longest: number | null;
+}
+
+/** The address of the form of a site, with a draft in it. */
+export const composerAt = (form: string, text: string, id = ''): string =>
+  form
+    .replace(':id', () => encodeURIComponent(id))
+    .replace(':text', () => encodeURIComponent(text));
+
 /** What there is about one site, as far as this Gloren understands it. */
 export interface KnownSite {
   readonly site: string;
   readonly entryRules: readonly EntryRule[];
   readonly accountRule: AccountRule | null;
+  /** The address of somebody's own page, for `profileAt`. */
+  readonly profile: string | null;
+  /** Null where AI has nothing to recommend. */
+  readonly actions: SiteActions | null;
 }
 
 /** All known sites, by host. */
 export type SiteData = ReadonlyMap<string, KnownSite>;
+
+function actionsIn(part: unknown): SiteActions | null {
+  const { data } = ActionsSchema.safeParse(part);
+  if (!data) return null;
+  return { reply: data.reply ?? null, post: data.post ?? null, longest: data.longest ?? null };
+}
 
 /** A later file about the same host replaces an earlier one. */
 export function readSiteData(files: readonly unknown[]): SiteData {
@@ -73,10 +140,13 @@ export function readSiteData(files: readonly unknown[]): SiteData {
     const { site, hosts = [site] } = parsed.data;
     const entries = EntryRulesSchema.safeParse(parsed.data.entries);
     const account = AccountSchema.safeParse(parsed.data.account);
+    const profile = PeopleSchema.safeParse(parsed.data.people).data?.page ?? null;
     const known = {
       site,
-      entryRules: entries.success ? entryRulesOf(site, entries.data) : [],
+      entryRules: entries.success ? entryRulesOf(site, entries.data, profile) : [],
       accountRule: account.success ? { site, name: placesOf(account.data.name) } : null,
+      profile,
+      actions: actionsIn(parsed.data.actions),
     };
     for (const host of hosts) sites.set(host, known);
   }
@@ -94,15 +164,36 @@ export const entryRuleFor = (sites: SiteData, url: string): EntryRule | null =>
 export const accountRuleFor = (sites: SiteData, url: string): AccountRule | null =>
   siteOf(sites, url)?.accountRule ?? null;
 
+/** What a person can do with posts on the site of this address. Null when nobody knows. */
+export const actionsFor = (sites: SiteData, url: string): SiteActions | null =>
+  siteOf(sites, url)?.actions ?? null;
+
+/**
+ * Somebody's own page, by what the site is kept under and their name as in the field `author`. Null
+ * when nobody knows where the site has such pages.
+ */
+export function profileOf(sites: SiteData, site: string, name: string): string | null {
+  const page = [...sites.values()].findLast((known) => known.site === site)?.profile;
+  return page ? profileAt(page, name) : null;
+}
+
 /** What is wrong with the file of a site, for the people who write them. */
 export function siteFileProblems(file: unknown): string[] {
   const parsed = SiteFileSchema.safeParse(file);
   if (!parsed.success) {
     return parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`);
   }
-  const { site, hosts = [site], entries } = parsed.data;
+  const { site, hosts = [site], entries, people, actions } = parsed.data;
   const sites = readSiteData([file]);
+  const isElsewhere = people && !siteOf(sites, profileAt(people.page, 'a'));
   return [
+    ...(isElsewhere ? ['people.page: is not on one of the hosts'] : []),
+    ...(['reply', 'post'] as const)
+      .filter((form) => actions?.[form] && !siteOf(sites, composerAt(actions[form], 'a', 'a')))
+      .map((form) => `actions.${form}: is not on one of the hosts`),
+    ...(actions && !entries?.finds.some(({ kind }) => kind === 'post')
+      ? ['actions: there is no rule that finds posts']
+      : []),
     ...hosts.filter((host) => host.startsWith('www.')).map((host) => `${host}: leave out "www."`),
     ...(entries ? entryRuleProblems(entries) : []),
     ...(entries?.examples ?? [])

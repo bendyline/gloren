@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { type InternalPage, SEARCH_ENGINES, type SearchEngineId } from './address.ts';
+import { ADVICE_GOALS, type AdviceBrief, LONGEST_PART, PROMPT_PARTS } from './advice.ts';
 import type { PageList } from './ai.ts';
 import type { ChangeCounts, EntryKind, FieldChange, KeptEntry } from './entries.ts';
+import type { TabNotice } from './notice.ts';
 
 /** How far a page is. Electron reports steps of a load, not a share of it. */
 export type LoadStep = 'idle' | 'waiting' | 'receiving' | 'rendering';
@@ -115,8 +117,14 @@ export interface TabState {
   readonly muted: boolean;
   /** Pinned tabs come before all others. */
   readonly pinned: boolean;
+  /** Whether it shows the page that the person pinned, and not one that they went on to. */
+  readonly atPin: boolean;
   /** Whether the person remembered this page, so that it is in their notebook. */
   readonly remembered: boolean;
+  /** The one that matters most, if there is any. */
+  readonly notice: TabNotice | null;
+  /** What AI recommends there. Null for a page without posts that Gloren knows. */
+  readonly advice: AdviceBrief | null;
   /** 1 is 100%. */
   readonly zoom: number;
 }
@@ -192,15 +200,28 @@ export const SettingsSchema = z.strictObject({
   /** The width of the tabs in pixels, also while they are collapsed to a toolbar. */
   paneWidth: z.number().int().min(100).max(1000),
   paneCollapsed: z.boolean(),
+  /** The width of what is beside the page: the toolbox, or the notebook in its place. */
   toolboxWidth: z.number().int().min(100).max(1000),
   toolboxOpen: z.boolean(),
+  notebookOpen: z.boolean(),
   /** Keep a version of each page the person visits, on this computer. */
   keepVersions: z.boolean(),
   versionsPerPage: z.number().int().min(1).max(1000),
   /** How much of the disk all versions may take together, in GB. */
   versionsDisk: z.number().int().min(1).max(1000),
-  /** Show posts, jobs and links as they looked on their page, and not as text. */
+  /** Show posts, jobs, links and so on as they looked on their page, and not as text. */
   entryPictures: z.boolean(),
+  /** Have the tools in the toolbox that are for those who make pages. */
+  developerTools: z.boolean(),
+  /** What AI recommends posts for, and what the person wrote about themselves for that. */
+  adviceGoal: z.enum(ADVICE_GOALS),
+  adviceFocus: z.string().max(4_000),
+  /** Whether AI may set posts aside in a list of its own. Null until the person was asked. */
+  adviceSaves: z.boolean().nullable(),
+  /** Leave out posts that were written in a language that the person does not have. */
+  adviceOwnLanguages: z.boolean(),
+  /** What the person wrote in place of Gloren's own words. */
+  advicePrompts: z.partialRecord(z.enum(PROMPT_PARTS), z.string().min(1).max(LONGEST_PART)),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -211,10 +232,17 @@ export const DEFAULT_SETTINGS: Settings = {
   paneCollapsed: false,
   toolboxWidth: 340,
   toolboxOpen: false,
+  notebookOpen: false,
   keepVersions: false,
   versionsPerPage: 50,
   versionsDisk: 5,
   entryPictures: false,
+  developerTools: false,
+  adviceGoal: 'standing',
+  adviceFocus: '',
+  adviceSaves: null,
+  adviceOwnLanguages: true,
+  advicePrompts: {},
 };
 
 export const CLEARABLE = ['history', 'cookies', 'cache', 'downloads', 'permissions'] as const;
@@ -225,6 +253,8 @@ export interface AppInfo {
   readonly chromium: string;
   readonly userAgent: string;
   readonly profileFolder: string;
+  /** Those of the person, as the system has them, in plain codes such as `en`. */
+  readonly languages: readonly string[];
 }
 
 /** The readable text of a page, for the AI panel. */
@@ -264,15 +294,22 @@ export type KeepRule = 'always' | 'never';
 /** Whether what the person likes on a site goes into their notebook. */
 export type LikesRule = 'likes' | 'no-likes';
 
+/**
+ * `advice`: AI recommends what to do with posts as the person scrolls. `advice-cloud`: posts of the
+ * site may go to a model that does not run on this computer.
+ */
+export type AdviceRule = 'advice' | 'advice-cloud';
+
 /** What the person decided once for all pages of a site. */
 export const SITE_RULES = [
   ...(['always', 'never'] satisfies KeepRule[]),
   'signed-in',
   ...(['likes', 'no-likes'] satisfies LikesRule[]),
+  ...(['advice', 'advice-cloud'] satisfies AdviceRule[]),
 ] as const;
 export interface SiteRule {
   readonly origin: string;
-  /** Versions always or never kept, checked with the person's sign-in, or Likes kept or not. */
+  /** Versions always or never kept, checked with the person's sign-in, Likes kept or not, or advice. */
   readonly rule: (typeof SITE_RULES)[number];
 }
 

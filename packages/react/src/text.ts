@@ -66,6 +66,10 @@ export function whenOf(at: number, now = new Date()): string {
   return `${near ? day : dayOf(at)}, ${timeOf(at)}`;
 }
 
+/** For the middle of a sentence. The names of months keep their capital. */
+export const whenInText = (at: number): string =>
+  whenOf(at).replace(/^(?:Today|Yesterday)/, (day) => day.toLowerCase());
+
 export const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** As in `1 page` and `1,200 pages`. */

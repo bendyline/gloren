@@ -1,10 +1,11 @@
-import type { EntryRule } from '@bendyline/gloren';
+import { type EntryRule, profileAt } from '@bendyline/gloren';
 import type { WebContents } from 'electron';
 import type { PictureName } from '../page/dom.ts';
 import type { PickedEntry } from './entry-rules.ts';
 import type { LoadedPicture } from './note-content.ts';
 import type { NewNote } from './note-file.ts';
-import { entryNoteId } from './note-names.ts';
+import { entryNoteId, personNoteId } from './note-names.ts';
+import type { NotebookHost } from './notebook-host.ts';
 import type { PageArchive } from './page-archive.ts';
 import { takeFiles } from './page-copy.ts';
 import { soon } from './page-text.ts';
@@ -43,6 +44,45 @@ export function entryNote(entry: PickedEntry, { site, kind }: EntryRule, page: s
     to: wordOf(to),
     publishedAt: typeof at === 'number' ? at : null,
   };
+}
+
+/** Who wrote an entry, as a note. Null when the page does not say it. */
+export function personNote({ fields }: PickedEntry, { site, profile }: EntryRule): NewNote | null {
+  const author = wordOf(fields.author);
+  if (!author) return null;
+  const name = wordOf(fields.name);
+  // Without a time, two computers write the same file.
+  return {
+    id: personNoteId(site, author),
+    kind: 'person',
+    title: name ?? author,
+    source: profile ? profileAt(profile, author) : undefined,
+    author,
+    name,
+  };
+}
+
+/** What `keepEntry` needs of the pictures on the page. */
+export const picturesOf = ({ pictures, face }: PickedEntry): readonly PictureName[] =>
+  face ? [...pictures, face] : pictures;
+
+/** Put an entry into the notebook, and beside it who wrote it. */
+export async function keepEntry(
+  notebook: NotebookHost,
+  note: NewNote,
+  entry: PickedEntry,
+  rule: EntryRule,
+  loaded: readonly LoadedPicture[],
+): Promise<void> {
+  const { fields, pictures, face } = entry;
+  const text = wordOf(fields.text) ?? '';
+  await notebook.keep(note, { kind: 'post', text, pictures }, loaded);
+  const about = personNote(entry, rule);
+  if (!about) return;
+  // Without their picture there is nothing to save yet, and the next of their posts may bring it.
+  const faces = loaded.filter(({ url }) => url === face?.url);
+  const shown = faces.map(({ url }) => ({ url, alt: about.title }));
+  await notebook.keep(about, faces[0] ? { kind: 'post', text: '', pictures: shown } : null, faces);
 }
 
 /** Pictures that a page shows, as it has them. Nothing goes over the network. */

@@ -57,6 +57,25 @@ async function drag(to: number, whileDragged = async () => {}) {
   await mouse.up();
 }
 
+test('has its icons right below the logo, also as a toolbar', async () => {
+  test.skip(process.platform === 'darwin', 'A Mac has its window buttons there');
+  const middle = async (selector: string) => {
+    const { x, width } = await box(gloren.ui.locator(selector).first());
+    return x + width / 2;
+  };
+  const areBelowLogo = async () => {
+    const logo = await middle('.gl-steps .gl-icon');
+    expect(await middle('.gl-tab-main > :first-child')).toBe(logo);
+    expect(await middle('.gl-new-tab .gl-icon')).toBe(logo);
+  };
+  await areBelowLogo();
+  await edge().dblclick();
+  await expect.poll(paneWidth).toBe(52);
+  await areBelowLogo();
+  await edge().dblclick();
+  await expect.poll(paneWidth).toBe(232);
+});
+
 test('gets wider and narrower by its edge, and the page follows', async () => {
   expect(await paneWidth()).toBe(232);
   await drag(334, async () => {
@@ -129,12 +148,24 @@ test('the toolbox gets wider and narrower, too, and the page follows', async () 
   await expect.poll(width).toBe(440);
   expect((await stage()).x + (await stage()).width).toBe(window - 440 - 8);
   expect(await address()).toEqual(await page());
-  // It stops where its tools still fit.
+  // It stops where its tools still fit, and the buttons above it.
   await pull(400);
-  await expect.poll(width).toBe(280);
+  await expect.poll(width).toBe(312);
   expect(await address()).toEqual(await page());
   await pull(-40);
-  await expect.poll(width).toBe(320);
+  await expect.poll(width).toBe(352);
+
+  // The notebook takes its place, as wide as it was. Its button opens and closes it.
+  const notebook = gloren.ui.getByRole('complementary', { name: 'Notebook' });
+  const other = gloren.ui.getByRole('button', { name: 'Notebook', exact: true }).first();
+  await other.click();
+  await expect(toolbox).toBeHidden();
+  expect((await box(notebook)).width).toBe(352);
+  expect(await address()).toEqual(await page());
+  await expect(gloren.ui.getByRole('separator', { name: 'Width of the notebook' })).toBeVisible();
+  await button.click();
+  await expect(notebook).toHaveCount(0);
+  await expect(toolbox).toBeVisible();
 
   // As a toolbar, the tabs are narrower than the steps above them. The address still ends in time.
   await edge().dblclick();
@@ -150,7 +181,7 @@ test('stays as it was left', async () => {
   gloren = await launch(folder);
   expect(await paneWidth()).toBe(52);
   const toolbox = () => gloren.ui.getByRole('complementary', { name: 'Toolbox' });
-  expect((await box(toolbox())).width).toBe(320);
+  expect((await box(toolbox())).width).toBe(352);
   await edge().dblclick();
   await expect.poll(paneWidth).toBe(196);
 
@@ -168,4 +199,11 @@ test('stays as it was left', async () => {
   await gloren.close();
   gloren = await launch(folder);
   await expect(toolbox()).toBeHidden();
+
+  const notebook = () => gloren.ui.getByRole('complementary', { name: 'Notebook' });
+  await gloren.ui.getByRole('button', { name: 'Notebook', exact: true }).click();
+  await expect(notebook()).toBeVisible();
+  await gloren.close();
+  gloren = await launch(folder);
+  await expect(notebook()).toBeVisible();
 });

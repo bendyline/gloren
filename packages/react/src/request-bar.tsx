@@ -108,7 +108,7 @@ function Question({ request }: { request: Exclude<PageRequest, { kind: 'sign-in'
     return (
       <p>
         Keep what you like on {site} in your notebook? Gloren then saves each post there, with its
-        pictures.
+        pictures and who wrote it.
       </p>
     );
   }

@@ -1,5 +1,5 @@
 /**
- * Entries: the things that a page is a list of, such as posts, jobs and links.
+ * Entries: the things that a page is a list of, such as posts, jobs, links and search results.
  * Rules say where they are on a site (`entry-rules.ts`). What they can hold is
  * decided here, so that a post is a post wherever it comes from.
  */
@@ -7,14 +7,17 @@
 /**
  * Only another `text` or `time` makes an entry a changed one. A `count` goes up and
  * down by itself, a `label` says something about others, such as the name of an
- * author, and a `url` often carries where the person came from.
+ * author, and a `url` often carries where the person came from. A `language` is a
+ * plain code such as `zh`, whether the site has a code or a name for it.
  */
-export type FieldType = 'text' | 'time' | 'label' | 'url' | 'count';
+export type FieldType = 'text' | 'time' | 'label' | 'url' | 'count' | 'language';
 
 interface Kind {
   readonly one: string;
   readonly many: string;
   readonly fields: Readonly<Record<string, FieldType>>;
+  /** Without this field it is nothing yet, such as an answer that is still on its way. */
+  readonly needs?: string;
 }
 
 /** Adding a kind or a field is safe: an older Gloren skips what it does not know. */
@@ -31,6 +34,12 @@ export const ENTRY_KINDS = {
       to: 'label',
       parent: 'label',
       text: 'text',
+      /** What the site takes the text for, and from what it translated that, if it did. */
+      language: 'language',
+      translated: 'language',
+      /** Whose post it shows inside of it and comments on, as in `author`, and what that one says. */
+      quotes: 'label',
+      quoted: 'label',
       at: 'time',
       replies: 'count',
       reposts: 'count',
@@ -63,6 +72,31 @@ export const ENTRY_KINDS = {
       comments: 'count',
     },
   },
+  /** What a search engine found. How it writes about a page depends on the words, and is no change. */
+  result: {
+    one: 'result',
+    many: 'results',
+    fields: {
+      url: 'url',
+      title: 'text',
+      /** Of the site, as people know it. */
+      name: 'label',
+      text: 'label',
+    },
+  },
+  /** What the AI of a search engine says. */
+  answer: {
+    one: 'answer',
+    many: 'answers',
+    needs: 'text',
+    fields: {
+      /** Of the search. */
+      url: 'url',
+      /** What was asked. */
+      title: 'text',
+      text: 'text',
+    },
+  },
 } as const satisfies Readonly<Record<string, Kind>>;
 
 export type EntryKind = keyof typeof ENTRY_KINDS;
@@ -73,6 +107,12 @@ export const isEntryKind = (name: string): name is EntryKind => Object.hasOwn(EN
 export function fieldType(kind: EntryKind, field: string): FieldType | null {
   const fields: Readonly<Record<string, FieldType>> = ENTRY_KINDS[kind].fields;
   return Object.hasOwn(fields, field) ? (fields[field] ?? null) : null;
+}
+
+/** Whether an entry with these fields says anything. */
+export function saysSomething(kind: EntryKind, fields: EntryFields): boolean {
+  const { needs }: Kind = ENTRY_KINDS[kind];
+  return needs === undefined ? Object.keys(fields).length > 0 : fields[needs] !== undefined;
 }
 
 /** Texts and addresses as they are, times as milliseconds since 1970. */
@@ -120,9 +160,9 @@ export interface FieldChange {
   readonly now: string | number;
 }
 
-/** What it says in the first place, for people: the text of a post, or a title. */
+/** What it says in the first place, for people: the text of a post or an answer, or a title. */
 export function entryWords({ kind, fields }: Pick<KeptEntry, 'kind' | 'fields'>): string {
-  const words = kind === 'post' ? fields.text : fields.title;
+  const words = kind === 'post' || kind === 'answer' ? fields.text : fields.title;
   return words === undefined ? '(no text)' : String(words);
 }
 

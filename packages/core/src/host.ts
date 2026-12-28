@@ -1,3 +1,4 @@
+import type { AdvicePrompts, AdviceState, CardPress, SetAside } from './advice.ts';
 import type {
   AiAccess,
   AiAccessKind,
@@ -72,7 +73,18 @@ export type HostEvent =
   | { readonly kind: 'open-find' }
   /** The person remembered the page in front, so show what they can do with that. */
   | { readonly kind: 'remembered' }
-  | { readonly kind: 'toggle-toolbox' };
+  | { readonly kind: 'toggle-side'; readonly pane: SidePane }
+  /** What AI recommends on the page in front changed. `open` shows it in the toolbox. */
+  | { readonly kind: 'advice'; readonly open: boolean }
+  /** Show a note in the notebook. */
+  | { readonly kind: 'show-note'; readonly id: string };
+
+export const GO_WHERE = ['here', 'new-tab', 'own-tab'] as const;
+/** `own-tab` is a new one, unless the one in front is still empty. */
+export type GoWhere = (typeof GO_WHERE)[number];
+
+/** What can be beside the page, one at a time. */
+export type SidePane = 'toolbox' | 'notebook';
 
 /**
  * All that the browser's own interface can ask of the app. Web pages have no
@@ -98,7 +110,7 @@ export interface GlorenHost {
   setMuted(id: string, muted: boolean): Promise<void>;
 
   /** Go where typed text leads, as from the address bar. */
-  go(text: string, where: 'here' | 'new-tab'): Promise<void>;
+  go(text: string, where: GoWhere): Promise<void>;
   goBack(): Promise<void>;
   goForward(): Promise<void>;
   reload(): Promise<void>;
@@ -161,7 +173,7 @@ export interface GlorenHost {
   getWatches(): Promise<readonly PageWatch[]>;
   stopWatching(address: string): Promise<void>;
   getVersionsSize(): Promise<VersionsSize>;
-  /** The posts, jobs and links from pages that are kept, the latest find first. A hundred at a time. */
+  /** The posts, jobs, links and so on from pages that are kept, the latest find first. A hundred at a time. */
   getEntries(query: EntryQuery): Promise<readonly KeptEntry[]>;
   forgetEntry(id: number): Promise<void>;
   /** Who the person is on the sites where they were signed in, as far as Gloren knows them. */
@@ -183,18 +195,34 @@ export interface GlorenHost {
   getPageNote(): Promise<PageNote | null>;
   /** Save the text of the page in the active tab, though so far only its link was kept. */
   savePageText(): Promise<void>;
-  /** Begin a note of the person's own. Returns its id. */
-  addNote(): Promise<string>;
+  /** Begin a note of the person's own, also in an added folder, by `CountedFolder.id`. Returns its id. */
+  addNote(folder: string | null): Promise<string>;
   /** Written only when the file is still the one with this version. */
   changeNote(id: string, version: string, changes: NoteChanges): Promise<NoteChanged>;
   /** Move a note to the recycle bin. Asks first when the person wrote something in it. */
   removeNote(id: string): Promise<boolean>;
+  /**
+   * The address of somebody's own page, by `NoteHead.person`. Null when Gloren does not know where their
+   * site has such pages.
+   */
+  getProfilePage(person: string): Promise<string | null>;
   /** A picture that a note names, as a `data:` image. Null when it is not in the notebook. */
   getNotePicture(id: string, name: string): Promise<string | null>;
   /** Show the file of a note, or without one the whole notebook, in the file manager. */
   showNoteFile(id: string | null): Promise<void>;
   /** Let the person choose another folder for the notebook. Returns where it is then. */
   moveNotebook(): Promise<NotebookState>;
+  /** Let the person choose a folder to add to the notebook. Returns its id, or null when they do not. */
+  addNoteFolder(): Promise<string | null>;
+  /** Take an added folder out again. All in it stays as it is. */
+  removeNoteFolder(id: string): Promise<void>;
+  /** Show an added folder in the file manager. */
+  showNoteFolder(id: string): Promise<void>;
+  /** Whether drafts may use an added folder, or with null the person's own notes in the notebook. */
+  useInDrafts(folder: string | null, allowed: boolean): Promise<void>;
+
+  /** Search the notebook by what notes mean, too, once the person agrees, or only by words again. */
+  useMeaning(on: boolean): Promise<void>;
 
   /** The text of the page in the active tab. Only ever because the person asked the assistant. */
   readPage(offset: number, length: number): Promise<PageText>;
@@ -206,6 +234,22 @@ export interface GlorenHost {
   findChangesForAi(query: ChangesLookup): Promise<AiAnswer<ChangesFound>>;
   searchPagesForAi(query: PageLookup): Promise<AiAnswer<PagesFound>>;
   searchNotebookForAi(query: NoteLookup): Promise<AiAnswer<FoundNotes>>;
+
+  /** What AI recommends for the page in the active tab. Null where Gloren does not know the posts. */
+  getAdvice(): Promise<AdviceState | null>;
+  /** Press something on one of the cards, as on the card itself. */
+  pressAdvice(card: string, press: CardPress): Promise<void>;
+  /** Show the cards beside the posts, or put them away. */
+  showAdvice(shown: boolean): Promise<void>;
+  /** Whether AI recommends by itself, as the person scrolls on the site in the active tab. */
+  followAdvice(follows: boolean): Promise<void>;
+  /** What a model is told for recommendations and drafts. The person changes it in the settings. */
+  getPrompts(): Promise<AdvicePrompts>;
+  /** What AI set aside, the latest first. */
+  getSetAside(): Promise<readonly SetAside[]>;
+  removeSetAside(id: number): Promise<void>;
+  /** Move a post that AI set aside into the notebook. */
+  keepSetAside(id: number): Promise<void>;
 
   onEvent(listener: (event: HostEvent) => void): () => void;
 }
@@ -279,9 +323,15 @@ const METHODS = [
   'addNote',
   'changeNote',
   'removeNote',
+  'getProfilePage',
   'getNotePicture',
   'showNoteFile',
   'moveNotebook',
+  'addNoteFolder',
+  'removeNoteFolder',
+  'showNoteFolder',
+  'useInDrafts',
+  'useMeaning',
   'readPage',
   'getAiAccess',
   'allowAi',
@@ -289,6 +339,14 @@ const METHODS = [
   'findChangesForAi',
   'searchPagesForAi',
   'searchNotebookForAi',
+  'getAdvice',
+  'pressAdvice',
+  'showAdvice',
+  'followAdvice',
+  'getPrompts',
+  'getSetAside',
+  'removeSetAside',
+  'keepSetAside',
 ] as const satisfies readonly HostMethod[];
 
 export const HOST_CHANNELS = Object.fromEntries(

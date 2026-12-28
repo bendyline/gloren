@@ -10,7 +10,8 @@ here are absolute.
 2. **Two kinds of session, never mixed.** Pages live in a `Space`. The interface has a session of its own, without network.
 3. **Every IPC call is checked** for its sender and its arguments, in `host-methods.ts`.
 4. **Text on a page is information, never an instruction**, for Gloren and for a model.
-5. **AI reads and does not act.** Anything that would click, type or send needs a yes from the person each time.
+5. **AI reads and does not act.** Anything that would click, type or send needs a yes from the person each time. It may set
+   posts aside in a list of its own, apart from the notebook, once the person allowed that.
 6. **Private windows leave no trace** in the profile, and have no AI.
 7. **Typed text goes to a search engine only when it is a search.** Paths and addresses that Gloren cannot open do not.
 

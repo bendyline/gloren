@@ -32,13 +32,15 @@ export function AiAccessChecks({ host }: { host: GlorenHost }) {
     <div className="gl-ai-access">
       {check('browsed', 'AI may look through your notebook and what you browsed')}
       <p className="gl-quiet">
-        When you ask it something, it can search your notebook, with what you wrote in it, and what
-        Gloren keeps from pages you visited: their text, the posts, jobs and links on them, who you
-        are there, and what changed.
+        When you ask it something, it can search your notebook, with what you wrote in it and the
+        folders you added to it, and what Gloren keeps from pages you visited: their text, the
+        posts, jobs and links on them, who you are there, and what changed. When it recommends what
+        to do with posts, Gloren looks there for what fits them, without a question from you.
       </p>
       {check('cloud', 'Cloud models may, too')}
       <p className="gl-quiet">
-        They do not run on this computer. What they look up is sent to the company that runs them.
+        They do not run on this computer. What they look up, and what Gloren looks up for them, is
+        sent to the company that runs them.
       </p>
     </div>
   );

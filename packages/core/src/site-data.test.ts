@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { accountRuleFor, entryRuleFor, readSiteData, siteFileProblems } from './site-data.ts';
+import { ruleForKind } from './entry-rules.ts';
+import {
+  accountRuleFor,
+  actionsFor,
+  composerAt,
+  entryRuleFor,
+  profileOf,
+  readSiteData,
+  siteFileProblems,
+} from './site-data.ts';
 
 const JOBS = {
   format: 1,
@@ -23,6 +32,45 @@ const JOBS = {
 const changed = (more: object) => ({
   ...JOBS,
   entries: { examples: [], finds: [{ ...JOBS.entries.finds[0], ...more }] },
+});
+
+describe('what a person can do with posts', () => {
+  const reply = 'https://lamps.example:8080/new?to=:id&text=:text';
+  const file = (actions: object, finds = JOBS.entries.finds) => ({
+    ...JOBS,
+    entries: { ...JOBS.entries, finds },
+    actions,
+  });
+
+  it('is known by the host of a page, with what is missing', () => {
+    const sites = readSiteData([file({ reply })]);
+    const actions = { reply, post: null, longest: null };
+    expect(actionsFor(sites, 'https://lamps.example:8080/home')).toEqual(actions);
+    expect(actionsFor(sites, 'https://other.example/')).toBeNull();
+    expect(actionsFor(readSiteData([JOBS]), 'https://lamps.example:8080/')).toBeNull();
+    // What this Gloren cannot read leaves the other parts alone.
+    const odd = readSiteData([file({ reply: 'javascript:alert(1)' })]);
+    expect(actionsFor(odd, 'https://lamps.example:8080/')).toBeNull();
+    expect(entryRuleFor(odd, 'https://lamps.example:8080/')).not.toBeNull();
+  });
+
+  it('has an address with the draft in it, whatever that says', () => {
+    const address = composerAt(reply, 'Tom & "Ann" :id $& #1\nüß', '12');
+    expect(Object.fromEntries(new URL(address).searchParams)).toEqual({
+      to: '12',
+      text: 'Tom & "Ann" :id $& #1\nüß',
+    });
+  });
+
+  it('is on the site itself, which has to have posts', () => {
+    expect(siteFileProblems(file({ reply }))).toEqual([]);
+    expect(siteFileProblems(file({ reply: 'https://other.example/?t=:text&i=:id' }))).toEqual([
+      'actions.reply: is not on one of the hosts',
+    ]);
+    expect(siteFileProblems(file({ reply }, JOBS.entries.finds.slice(0, 1)))).toEqual([
+      'actions: there is no rule that finds posts',
+    ]);
+  });
 });
 
 describe('the data of sites', () => {
@@ -77,7 +125,9 @@ describe('the data of sites', () => {
     const other = readSiteData([{ ...JOBS, entries: 'elsewhere' }]);
     expect(other.get('jobs.lamps.example')).toEqual({
       site: 'lamps.example',
+      actions: null,
       entryRules: [],
+      profile: null,
       accountRule: null,
     });
     const unclear = readSiteData([{ ...JOBS, account: { name: 'a#me', photo: 'img' } }]);
@@ -143,6 +193,82 @@ describe('the data of sites', () => {
     const newer = { marks: { liked: '.liked', saved: '.saved' } };
     expect(ruleOf(newer)?.marks).toEqual({ liked: '.liked' });
     expect(siteFileProblems(file(newer)).join('\n')).toContain('unknown mark "saved"');
+  });
+
+  it('can say what else is on a page beside its list', () => {
+    const answer = {
+      kind: 'answer',
+      item: '.ai',
+      id: { from: 'address', parameter: 'q' },
+      fields: { text: { without: 'button' } },
+    };
+    const file = (beside: object[]) => changed({ beside });
+    expect(siteFileProblems(file([answer]))).toEqual([]);
+    const ruleOf = (beside: object[]) =>
+      entryRuleFor(readSiteData([file(beside)]), 'https://jobs.lamps.example/careers');
+    const rule = ruleOf([answer]);
+    expect(rule?.kind).toBe('job');
+    expect(rule?.beside).toMatchObject([
+      { site: 'lamps.example', kind: 'answer', item: '.ai', id: [answer.id], beside: [] },
+    ]);
+    expect(ruleForKind(rule, 'job')).toBe(rule);
+    expect(ruleForKind(rule, 'answer')?.fields).toEqual({ text: [{ without: 'button' }] });
+    expect(ruleForKind(rule, 'post')).toBeNull();
+    expect(ruleForKind(null, 'job')).toBeNull();
+
+    // From a newer Gloren, or a mistake.
+    const newer = ruleOf([
+      { ...answer, kind: 'recipe' },
+      { ...answer, fields: { mood: 'b' } },
+    ]);
+    expect(newer?.beside).toMatchObject([{ kind: 'answer', fields: {} }]);
+    const said = (...beside: object[]) => siteFileProblems(file(beside)).join('\n');
+    expect(said({ ...answer, kind: 'recipe' })).toContain('beside.0: unknown kind "recipe"');
+    expect(said({ ...answer, fields: { mood: 'b' } })).toContain('an answer has no "mood"');
+    expect(said(answer, answer)).toContain(
+      'beside.1: there is a rule for the kind "answer" already',
+    );
+    expect(said({ ...answer, kind: 'job', fields: {} })).toContain(
+      'rule for the kind "job" already',
+    );
+    expect(said({ ...answer, list: 'complete' })).toContain('list');
+  });
+
+  it('can say where people have their own page, and an entry the picture of who wrote it', () => {
+    const page = 'https://jobs.lamps.example/user?id=:name';
+    const file = (more: object, people: object = { page }) => ({
+      ...JOBS,
+      people,
+      entries: {
+        examples: [],
+        finds: [{ kind: 'post', list: 'part', item: 'article', id: 'a', ...more }],
+      },
+    });
+    const fields = { author: '.by' };
+    const known = file({ fields, face: 'img.face' });
+    expect(siteFileProblems(known)).toEqual([]);
+    const sites = readSiteData([known]);
+    expect(entryRuleFor(sites, 'https://jobs.lamps.example/')).toMatchObject({
+      ...{ face: 'img.face', profile: page },
+    });
+    // By what the site is kept under, which does not have to be one of its hosts.
+    expect(profileOf(sites, JOBS.site, 'mara')).toBe('https://jobs.lamps.example/user?id=mara');
+    expect(profileOf(sites, JOBS.site, "a b&c=$'")).toMatch(/\?id=a%20b%26c%3D%24'$/);
+    expect(profileOf(sites, 'other.example', 'mara')).toBeNull();
+    expect(profileOf(readSiteData([JOBS]), JOBS.site, 'mara')).toBeNull();
+
+    const said = (page: string) => siteFileProblems(file({ fields }, { page })).join('\n');
+    for (const wrong of [
+      '/:name',
+      'https://jobs.lamps.example/user',
+      'javascript:alert(1)/:name',
+    ]) {
+      expect(said(wrong)).toContain('has to be a whole address');
+      expect(profileOf(readSiteData([file({}, { page: wrong })]), JOBS.site, 'a')).toBeNull();
+    }
+    expect(said('https://evil.example/:name')).toContain('is not on one of the hosts');
+    const nameless = siteFileProblems(file({ fields: { text: 'p' }, face: 'img' }));
+    expect(nameless.join('\n')).toContain('nobody can tell whose "face" it is');
   });
 
   it('is checked closely for whoever writes it', () => {

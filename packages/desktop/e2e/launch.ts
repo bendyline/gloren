@@ -17,6 +17,8 @@ export interface Gloren {
   state(): Promise<WindowState>;
   /** Type into the address bar and go, as a person does. */
   go(text: string): Promise<void>;
+  /** Open a tab of the settings. */
+  settings(tab: 'General' | 'AI' | 'Prompts' | 'Notebook' | 'Versions' | 'Privacy'): Promise<void>;
   /**
    * Press a key with Ctrl in the page at this address, or in the interface. Keys that Playwright
    * presses go straight into a page, past the shortcuts of the browser.
@@ -68,6 +70,13 @@ export async function launch(
   await expect.poll(() => app.windows().some(isInterface)).toBe(true);
   const ui = app.windows().find(isInterface) as Page;
   await ui.getByRole('tab').first().waitFor();
+  /** Type into the address bar and go. */
+  const go = async (text: string) => {
+    const address = ui.getByRole('combobox', { name: 'Address and search' });
+    await address.click();
+    await address.fill(text);
+    await address.press('Enter');
+  };
 
   return {
     app,
@@ -79,11 +88,13 @@ export async function launch(
       await gone;
     },
     state: () => ui.evaluate(() => Reflect.get(window, 'glorenHost').getWindow()),
-    async go(text) {
-      const address = ui.getByRole('combobox', { name: 'Address and search' });
-      await address.click();
-      await address.fill(text);
-      await address.press('Enter');
+    go,
+    async settings(tab) {
+      await go('gloren://settings');
+      await ui
+        .getByRole('tablist', { name: 'Settings', exact: true })
+        .getByRole('tab', { name: tab, exact: true })
+        .click();
     },
     press: (keyCode, modifiers, url = ui.url()) =>
       app.evaluate(

@@ -7,7 +7,7 @@ import type { NotebookHost } from './notebook-host.ts';
 import type { PageArchive } from './page-archive.ts';
 import { parseClaims } from './page-info.ts';
 import { capturePage, pageFacts, pickPageEntry } from './page-text.ts';
-import { entryNote, picturesFrom } from './picked-notes.ts';
+import { entryNote, keepEntry, picturesFrom, picturesOf } from './picked-notes.ts';
 import type { ProfileStore } from './store.ts';
 import type { Tab } from './tab.ts';
 
@@ -105,11 +105,8 @@ export class PageMemory {
     // The bookmark goes by the address of the post itself.
     if (note.source !== address) store.removeBookmark(address);
     changed();
-    const { pictures } = entry;
-    const loaded = await picturesFrom(contents, archive, pictures);
-    if (!isWanted()) return true;
-    const text = typeof entry.fields.text === 'string' ? entry.fields.text : '';
-    await notebook.keep(note, { kind: 'post', text, pictures }, loaded);
+    const loaded = await picturesFrom(contents, archive, picturesOf(entry));
+    if (isWanted()) await keepEntry(notebook, note, entry, rule, loaded);
     return true;
   }
 

@@ -109,6 +109,7 @@ export function setApplicationMenu(run: Run): void {
         LINE,
         item(run, 'Full screen', 'full-screen', isMac ? 'Ctrl+Cmd+F' : 'F11'),
         item(run, 'Toolbox', 'toolbox', 'CmdOrCtrl+Shift+A'),
+        item(run, 'Recommend what to do with posts', 'recommend', 'CmdOrCtrl+Shift+E'),
         LINE,
         item(run, 'View source', 'view-source', isMac ? 'Cmd+Alt+U' : 'Ctrl+U'),
         item(run, 'Developer tools', 'developer-tools', isMac ? 'Cmd+Alt+I' : 'Ctrl+Shift+I'),
@@ -131,6 +132,7 @@ export function setApplicationMenu(run: Run): void {
       submenu: [
         item(run, 'Remember this page', 'remember', 'CmdOrCtrl+D'),
         LINE,
+        item(run, 'Show beside the page', 'notebook-pane', 'CmdOrCtrl+Shift+Y'),
         item(run, 'Show notebook', 'notebook', 'CmdOrCtrl+Shift+K'),
         item(run, 'Show bookmarks', 'bookmarks', 'CmdOrCtrl+Shift+O'),
       ],

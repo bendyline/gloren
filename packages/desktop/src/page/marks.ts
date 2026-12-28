@@ -1,4 +1,4 @@
-import type { EntryRule } from '@bendyline/gloren';
+import type { EntryRule, Mark } from '@bendyline/gloren';
 import { type PickedEntry, itemsOf, ownIn, pickEntries } from './entries.ts';
 
 /** A site shows a Like at once, or when its server has answered. Later, it was not the person's press. */
@@ -48,7 +48,7 @@ export function followMarks(rule: EntryRule): void {
     following.press = {
       at: performance.now(),
       id: items.find(([, one]) => one === item)?.[0] ?? null,
-      marked: marksOf(following.rule, items),
+      marked: likesOf(following.rule, items),
     };
   };
   const options = { capture: true, passive: true };
@@ -77,14 +77,20 @@ export function marksSince(): MarksRead | null {
   return read;
 }
 
+/** What the site shows on an entry that the person did to it. */
+export const marksOn = ({ marks, item: selector }: EntryRule, item: Element): Mark[] =>
+  (Object.entries(marks) as [Mark, string][]).flatMap(([mark, at]) =>
+    ownIn(item, at, selector).length > 0 ? [mark] : [],
+  );
+
 /** A page can show an entry twice, as beside its picture, and mark only one of them. */
-function marksOf(
-  { marks, item: selector }: EntryRule,
+function likesOf(
+  rule: EntryRule,
   items: readonly (readonly [id: string, item: Element])[],
 ): Map<string, boolean> {
   const marked = new Map<string, boolean>();
   for (const [id, item] of items) {
-    const isMarked = !!marks.liked && ownIn(item, marks.liked, selector).length > 0;
+    const isMarked = marksOn(rule, item).includes('liked');
     marked.set(id, isMarked || marked.get(id) === true);
   }
   return marked;
@@ -92,7 +98,7 @@ function marksOf(
 
 function look({ rule, press, liked, unliked }: Following): void {
   if (!press || performance.now() - press.at > COUNTS_MS) return;
-  const others = [...marksOf(rule, itemsOf(rule))].filter(([id, isMarked]) => {
+  const others = [...likesOf(rule, itemsOf(rule))].filter(([id, isMarked]) => {
     const before = press.marked.get(id);
     return before !== undefined && before !== isMarked;
   });

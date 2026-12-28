@@ -12,9 +12,11 @@ import type { ProfileStore } from './store.ts';
 const FACT = 'ai-access';
 /**
  * A yes counts only for what its question said. The first one did not speak of the text of pages,
- * the second one not of the names that the person has on sites, and the third not of the notebook.
+ * the second one not of the names that the person has on sites, the third not of the notebook, the
+ * fourth not of what AI recommends, for which it looks without a question from the person, and the
+ * fifth not of folders that they add to the notebook.
  */
-const QUESTION = 4;
+const QUESTION = 6;
 
 /**
  * Keeps what the person browsed from an AI that may not see it. It asks the host of the models
@@ -52,6 +54,16 @@ export class AiGate {
   allow(what: AiAccessKind, allowed: boolean): void {
     const access = { ...this.access, [what]: allowed };
     this.#store.setFact(FACT, { ...(access.browsed ? access : NO_AI_ACCESS), question: QUESTION });
+  }
+
+  /** The model that would answer now. */
+  get model(): AiModelInfo | null {
+    return this.#model;
+  }
+
+  /** Whether this model may get what the person has in the notebook, or browsed. */
+  mayKnow(model: Pick<AiModelInfo, 'local'>): boolean {
+    return missingAccess(this.access, model.local) === null;
   }
 
   /** What the person has not allowed yet for the model that asks, or null when it may look. */

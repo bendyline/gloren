@@ -6,7 +6,7 @@ import { entryNoteId } from './note-names.ts';
 import type { NotebookHost } from './notebook-host.ts';
 import type { PageArchive } from './page-archive.ts';
 import { followMarks, marksSince } from './page-text.ts';
-import { entryNote, picturesFrom } from './picked-notes.ts';
+import { entryNote, keepEntry, picturesFrom, picturesOf } from './picked-notes.ts';
 import type { ProfileStore } from './store.ts';
 import type { Tab } from './tab.ts';
 
@@ -27,6 +27,7 @@ interface Options {
 interface Liked {
   readonly note: NewNote;
   readonly entry: PickedEntry;
+  readonly rule: EntryRule;
   readonly loaded: readonly LoadedPicture[];
 }
 
@@ -110,16 +111,17 @@ export class LikeKeeper {
     const likedAt = Date.now();
     const notes = liked.map((entry) => ({
       entry,
+      rule,
       note: { ...entryNote(entry, rule, page), likedAt },
     }));
     for (const { note } of notes) this.#waiting.add(note.id);
     const isAllowed = this.#isAllowed(tab, origin);
     // The page may forget them once they are scrolled away, so this does not wait for the answer.
-    const pictures = liked.flatMap((entry) => entry.pictures);
+    const pictures = liked.flatMap(picturesOf);
     const loaded = contents.isDestroyed() ? [] : await picturesFrom(contents, archive, pictures);
     const all = notes.map((one) => ({
       ...one,
-      loaded: loaded.filter(({ url }) => one.entry.pictures.some((picture) => picture.url === url)),
+      loaded: loaded.filter(({ url }) => picturesOf(one.entry).some((one) => one.url === url)),
     }));
     if (await isAllowed) await this.#keep(all);
     else for (const { note } of notes) this.#waiting.delete(note.id);
@@ -127,13 +129,11 @@ export class LikeKeeper {
 
   async #keep(all: readonly Liked[]): Promise<void> {
     for (const liked of all) {
-      const { note, entry, loaded } = liked;
+      const { note, entry, rule, loaded } = liked;
       // Taken back meanwhile.
       if (!this.#waiting.delete(note.id)) continue;
-      const text = typeof entry.fields.text === 'string' ? entry.fields.text : '';
-      const content = { kind: 'post', text, pictures: entry.pictures } as const;
       try {
-        await this.#options.notebook.keep(note, content, loaded);
+        await keepEntry(this.#options.notebook, note, entry, rule, loaded);
       } catch (error) {
         console.warn(`[notebook] ${(error as Error).message}`);
         if (this.#late.length >= MOST_LATE) continue;

@@ -3,7 +3,10 @@ import { createFakeAiHost } from '@bendyline/gezel-app-kit/testing';
 import type { PageWatch, Suggestion } from '@bendyline/gloren';
 import { describe, expect, it, vi } from 'vitest';
 import { choicesFor } from './address-bar.tsx';
-import { answeringModel, goesByItself, tellingAdded, whoAnswers } from './assistant.tsx';
+import { tellingAdded } from './ai-settings.tsx';
+import { answeringModel, goesByItself, whoAnswers } from './assistant.tsx';
+import { labelsOf } from './note-folders.tsx';
+import { queryOf } from './notebook-pane.tsx';
 import {
   COLLAPSE_BELOW,
   NARROWEST,
@@ -12,6 +15,7 @@ import {
   fitToolbox,
   toolboxAfterKey,
 } from './pane-size.ts';
+import { labelOf } from './person.tsx';
 import { byDay, countOf, languageOf, readingTime, sizeOf, visitsOf, whenOf } from './text.ts';
 import { stateOf } from './versions.tsx';
 
@@ -74,11 +78,11 @@ describe('the size of the tabs', () => {
 });
 
 it('keeps the toolbox wide enough for its tools, and the page in sight', () => {
-  expect(fitToolbox(100, 1280)).toBe(280);
+  expect(fitToolbox(100, 1280)).toBe(312);
   expect(fitToolbox(9000, 1280)).toBe(512);
   expect(fitToolbox(9000, 3000)).toBe(640);
   expect(toolboxAfterKey('ArrowLeft', 340, 1280)).toBe(356);
-  expect(toolboxAfterKey('ArrowRight', 285, 1280)).toBe(280);
+  expect(toolboxAfterKey('ArrowRight', 320, 1280)).toBe(312);
   expect(toolboxAfterKey('Enter', 500, 1280)).toBe(340);
   expect(toolboxAfterKey('x', 500, 1280)).toBeNull();
 });
@@ -98,14 +102,14 @@ it('tells when a download has started, and not when it was refused', async () =>
   expect(onAdded).toHaveBeenCalledOnce();
 });
 
-it('says under the textbox who answers, or what is still to do', () => {
+it('says under the textbox what is sent away, or what is still to do', () => {
   const provider = { name: 'Gezel', version: null, mode: 'hosted' } as const;
   const model = { id: 'm', label: 'Qwen', local: true, contextWindow: null, isDefault: true };
   const ready = { kind: 'ready', provider, activeRequests: 0 } as const;
   expect(whoAnswers(null)).toBe('');
   expect(whoAnswers({ kind: 'unavailable', reason: 'opt-out' })).toMatch(/^AI is off until/);
   expect(whoAnswers({ ...ready, model: null })).toContain('needs a model');
-  expect(whoAnswers({ ...ready, model })).toBe('Qwen answers, on this computer.');
+  expect(whoAnswers({ ...ready, model })).toBe('');
   expect(whoAnswers({ ...ready, model: { ...model, local: false } })).toMatch(
     /^Qwen does not run on this computer\. .* are sent to the company that runs it\.$/,
   );
@@ -146,6 +150,35 @@ it('writes sizes and days for people', () => {
   const days = byDay([at(26, 1), at(25, 23), at(25, 0), at(20, 5)], now);
   expect(days.map(([, entries]) => entries.length)).toEqual([1, 2, 1]);
   expect(days.slice(0, 2).map(([day]) => day)).toEqual(['Today', 'Yesterday']);
+});
+
+it('knows what a place in the notebook stands for', () => {
+  const nothing = { kind: null, tag: null, site: null, person: null, folder: null };
+  for (const place of ['here', 'all', 'kind:recipe', 'kind:person'])
+    expect(queryOf(place)).toEqual(nothing);
+  expect(queryOf('kind:post')).toEqual({ ...nothing, kind: 'post' });
+  expect(queryOf('site:lamps.example:8080')).toEqual({ ...nothing, site: 'lamps.example:8080' });
+  expect(queryOf('tag:to do: read')).toEqual({ ...nothing, tag: 'to do: read' });
+  const person = 'x.com/person/foobar';
+  expect(queryOf(`person:${person}`)).toEqual({ ...nothing, person });
+  expect(queryOf('folder:/1a2b/a b')).toEqual({ ...nothing, folder: '/1a2b/a b' });
+});
+
+it('names a folder with those around it', () => {
+  const folder = (id: string, depth: number) => ({
+    ...{ id, depth, count: 1 },
+    name: id.split('/').at(-1) ?? '',
+  });
+  const tree = [folder('/a', 0), folder('/a/b', 1), folder('/a/b/c', 2), folder('/a/d', 1)];
+  const names = labelsOf([...tree, folder('/e', 0)]).map(({ name }) => name);
+  expect(names).toEqual(['a', 'a / b', 'a / b / c', 'a / d', 'e']);
+});
+
+it('tells people of the same name apart', () => {
+  const mara = { id: 'x.com/person/mara', author: 'mara', site: 'x.com', count: 2 };
+  expect(labelOf({ ...mara, name: 'Mara Dusk' })).toBe('Mara Dusk (mara), x.com');
+  expect(labelOf({ ...mara, name: 'mara' })).toBe('mara, x.com');
+  expect(labelOf({ ...mara, name: 'mara', site: null })).toBe('mara');
 });
 
 describe('versions', () => {

@@ -6,31 +6,42 @@ import {
   originOf,
 } from '@bendyline/gloren';
 import { z } from 'zod';
-import type { Entry, FoundEntries } from './entry-rules.ts';
+import type { Entry, EntryList, FoundEntries } from './entry-rules.ts';
 import { type Changes, changesOf } from './page-changes.ts';
 
 // The file with the entries of a version
 
 /** Each entry on a line of its own, and times as people write them. */
-export function entriesFile({ entries, ...about }: FoundEntries): string {
+export function entriesFile({ entries, beside, ...about }: FoundEntries): string {
+  const start = JSON.stringify(about, null, 2).replace(/\n\}$/, '');
+  const others = beside.map(
+    (list) => `{ "kind": ${JSON.stringify(list.kind)}, "entries": ${linesOf(list)} }`,
+  );
+  const more = others.length > 0 ? `,\n  "beside": [${others.join(', ')}]` : '';
+  return `${start},\n  "entries": ${linesOf({ kind: about.kind, entries })}${more}\n}\n`;
+}
+
+function linesOf({ kind, entries }: EntryList): string {
   const lines = entries.map(({ id, fields }) => {
     const values = Object.entries(fields).map(([name, value]) => [
       name,
-      fieldType(about.kind, name) === 'time' ? new Date(value).toISOString() : value,
+      fieldType(kind, name) === 'time' ? new Date(value).toISOString() : value,
     ]);
     return `    ${JSON.stringify({ id, ...Object.fromEntries(values) })}`;
   });
-  const start = JSON.stringify(about, null, 2).replace(/\n\}$/, '');
-  return `${start},\n  "entries": [\n${lines.join(',\n')}\n  ]\n}\n`;
+  return `[\n${lines.join(',\n')}\n  ]`;
 }
 
-const FileSchema = z.object({
-  site: z.string(),
+const ListSchema = z.object({
   kind: z.string(),
+  entries: z.array(z.record(z.string(), z.union([z.string(), z.number()]))),
+});
+const FileSchema = ListSchema.extend({
+  site: z.string(),
   rule: z.string(),
   complete: z.boolean(),
   latest: z.boolean().default(false),
-  entries: z.array(z.record(z.string(), z.union([z.string(), z.number()]))),
+  beside: z.array(ListSchema).default([]),
 });
 
 /** The entries again, from the file. Null when it is damaged. */
@@ -42,10 +53,18 @@ export function entriesIn(file: string): FoundEntries | null {
     return null;
   }
   const parsed = FileSchema.safeParse(content);
-  if (!parsed.success || !isEntryKind(parsed.data.kind)) return null;
-  const { kind, entries, ...about } = parsed.data;
+  const list = parsed.success ? listIn(parsed.data) : null;
+  if (!parsed.data || !list) return null;
   return {
-    ...about,
+    ...parsed.data,
+    ...list,
+    beside: parsed.data.beside.flatMap((one) => listIn(one) ?? []),
+  };
+}
+
+function listIn({ kind, entries }: z.infer<typeof ListSchema>): EntryList | null {
+  if (!isEntryKind(kind)) return null;
+  return {
     kind,
     entries: entries.map(({ id, ...fields }) => ({
       id: String(id),
@@ -89,7 +108,10 @@ export function entryLine(kind: EntryKind, { id, fields }: Entry, address: strin
     case 'job':
       return [linked(short(fields.title) || id), short(fields.place)].filter(Boolean).join(', ');
     case 'link':
+    case 'result':
       return linked(short(fields.title) || id);
+    case 'answer':
+      return `${linked(short(fields.title) || id)}: ${short(fields.text)}`;
   }
 }
 

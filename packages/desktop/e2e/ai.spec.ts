@@ -109,7 +109,7 @@ test('AI looks through what was browsed after a yes, and models elsewhere after 
   await expect.poll(async () => (await kept()).length, { timeout: 20_000 }).toBe(3);
 
   await answerQuestions('no', 'yes', 'yes');
-  await gloren.go('gloren://settings');
+  await gloren.settings('AI');
   const browsed = gloren.ui.getByRole('checkbox', {
     name: 'AI may look through your notebook and what you browsed',
   });
@@ -279,7 +279,6 @@ test('asks for a yes where it is missing, and keeps a chat with it from a model 
   await answerQuestions('no', 'yes', 'yes');
   await standIn(true);
   await gloren.ui.getByRole('button', { name: 'Toolbox', exact: true }).click();
-  await expect(toolbox).toContainText('Dusk answers, on this computer.');
   const ask = async (text: string) => {
     const box = toolbox.getByRole('textbox', { name: 'Ask AI about this page…' });
     await box.fill(text);

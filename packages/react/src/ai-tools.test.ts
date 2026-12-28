@@ -1,4 +1,6 @@
+import type { AiKnowledgeCatalog } from '@bendyline/gezel-app-kit';
 import type { ChatTool } from '@bendyline/gezel-app-kit/react';
+import { createFakeAiHost } from '@bendyline/gezel-app-kit/testing';
 import type {
   AiAccessKind,
   ChangesFound,
@@ -11,8 +13,9 @@ import type {
   PageText,
   PagesFound,
 } from '@bendyline/gloren';
+import { lineOf } from '@bendyline/gloren';
 import { describe, expect, it, vi } from 'vitest';
-import { browsedTools, lineOf, readPageTool, situation } from './ai-tools.ts';
+import { browsedTools, readPageTool, situation, withCatalogsInUse } from './ai-tools.ts';
 
 const run = (tool: ChatTool | undefined, args: Record<string, unknown> = {}, budget = 5_000) =>
   (tool as ChatTool).run(args, { budgetCharacters: budget } as Parameters<ChatTool['run']>[1]);
@@ -41,6 +44,35 @@ it('says when it is and what is open', () => {
   expect(situation(null)).toContain('No web page is open.');
 });
 
+it('looks into catalogs only when the person uses one', async () => {
+  const lamps: AiKnowledgeCatalog = {
+    id: 'lamps',
+    name: 'Lamps',
+    description: 'All about lamps',
+    version: '1.0.0',
+    installedVersion: null,
+    enabled: false,
+    updateAvailable: false,
+    downloadBytes: 1_000,
+    documents: 3,
+    state: 'available',
+    percent: null,
+    message: null,
+  };
+  const host = createFakeAiHost({
+    preferences: { enabled: true, model: null },
+    knowledge: { catalogs: [lamps], articles: [] },
+  });
+  const { knowledge } = withCatalogsInUse(host);
+  // Without a list there are no tools for it. An empty one would bring them.
+  expect(await knowledge?.search?.('lamp')).toEqual({ ok: true, value: null });
+  expect(host.calls).not.toContain('knowledge.search');
+  await knowledge?.update({ action: 'install', catalogId: 'lamps' });
+  expect(await knowledge?.search?.('lamp')).toEqual({ ok: true, value: [] });
+  await knowledge?.update({ action: 'disable', catalogId: 'lamps' });
+  expect(await knowledge?.search?.('lamp')).toEqual({ ok: true, value: null });
+});
+
 describe('an entry for a model', () => {
   it('is one line with all that it says', () => {
     expect(lineOf('post', { ...post(3).fields, text: 'One\n- two' }, post(3))).toBe(
@@ -62,6 +94,16 @@ describe('an entry for a model', () => {
     );
   });
 
+  it('says that an answer is from an AI, and what a search engine found', () => {
+    const answer = { title: 'what is "gloren"', text: `To glow. ${'x'.repeat(900)}`, url: 'u' };
+    expect(lineOf('answer', answer)).toBe(
+      `- AI of the search engine, asked for "what is \\"gloren\\"": ${answer.text} | u`,
+    );
+    const result = { title: 'gloren', name: 'Wiktionary', text: 'To\nglow', url: 'u' };
+    expect(lineOf('result', result)).toBe('- gloren, Wiktionary: To glow | u');
+    expect(lineOf('result', { title: 'gloren' })).toBe('- gloren');
+  });
+
   it('says whom it answers, and what they had said', () => {
     const fields = { author: 'mara', name: 'Mara', text: 'It is', to: 'foobar', parent: '9' };
     // From the page in front alone, there is only the name.
@@ -76,6 +118,13 @@ describe('an entry for a model', () => {
     expect(lineOf('post', unnamed, { ...kept, own: false, answers: toThem })).toContain(
       '- @mara (Mara) to @mara (the person): It is | first seen',
     );
+  });
+
+  it('says whose post it shows inside of it', () => {
+    const fields = { author: 'mara', text: 'You did it', quotes: 'foobar', quoted: 'It is\nlit' };
+    expect(lineOf('post', fields)).toBe('- @mara: You did it | quoting @foobar: "It is lit"');
+    const { quotes: _, ...unnamed } = fields;
+    expect(lineOf('post', unnamed)).toContain('| quoting somebody: "It is lit"');
   });
 });
 
@@ -227,7 +276,9 @@ describe('looking through what was browsed', () => {
     expect(await problem({ since: 'yesterday' })).toBe(
       'since has to be a date, such as 2026-12-24.',
     );
-    expect(await problem({ kind: 'tweet' })).toBe('kind has to be one of post, job, link.');
+    expect(await problem({ kind: 'tweet' })).toBe(
+      'kind has to be one of post, job, link, result, answer.',
+    );
     expect(await problem({ page: 'the front page' })).toContain(
       'Call this again without page to look on all pages.',
     );
@@ -298,6 +349,7 @@ describe('looking through what was browsed', () => {
     kind: 'page',
     title: 'How to choose\na lamp',
     source: 'https://lamps.example/guide',
+    folder: null,
     author: null,
     name: null,
     publishedAt: null,
@@ -356,16 +408,37 @@ Lamps
 </own_words>`);
   });
 
+  it('says which folder a note is in, and who wrote it', async () => {
+    const blog = note({
+      ...{ kind: 'note', title: 'Lens care', source: null, folder: 'My "blog"', tags: [] },
+      ...{ rememberedAt: null, own: ['Vinegar'], saved: [] },
+    });
+    const clipping = note({ ...blog, title: 'Buy it', source: 'https://a.example/', own: [] });
+    const found = [blog, { ...clipping, saved: ['Now'] }];
+    const notes = { found, more: false, notes: 2, waiting: 0, keeping: true };
+    const { text } = await run(setUp({ notes }).notebook, { words: 'lens' });
+    expect(text).toContain(`## Note 1, of their own
+written 2026-12-05 | in the folder "My \\"blog\\""
+The person wrote:
+<own_words>
+Lens care`);
+    expect(text).toContain(`## Note 2, a page
+written 2026-12-05 | in the folder "My \\"blog\\""
+<saved_text>
+Buy it | https://a.example/`);
+  });
+
   it('asks the notebook for what the model wants', async () => {
     const { host, notebook } = setUp({});
     const { text } = await run(notebook, {
-      ...{ words: ' lamp lantern ', kind: 'post', tag: '#hall', page: 'x.com' },
+      ...{ words: ' lamp lantern ', kind: 'post', tag: '#hall', author: '@foobar', page: 'x.com' },
       ...{ since: '2026-12-01', until: '', skip: 0 },
     });
     expect(host.searchNotebookForAi).toHaveBeenLastCalledWith({
       words: 'lamp lantern',
       kind: 'post',
       tag: 'hall',
+      author: 'foobar',
       page: 'https://x.com/',
       since: new Date(2026, 11, 1).getTime(),
       until: null,
@@ -374,7 +447,7 @@ Lamps
     expect(text).toContain('No note fits.');
     expect(text).toContain('search_pages looks through all pages');
     expect((await run(notebook, { kind: 'tweet' })).text).toBe(
-      'kind has to be one of post, page, note.',
+      'kind has to be one of post, page, note, person.',
     );
   });
 

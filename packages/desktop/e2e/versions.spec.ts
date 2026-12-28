@@ -34,7 +34,14 @@ test.afterEach(async () => {
 const root = () => join(folder, 'data', 'profiles', 'default', 'pages');
 /** The files of all versions of all pages, the oldest first. */
 const versions = () => {
-  const list = (path: string) => (existsSync(path) ? readdirSync(path) : []);
+  const list = (path: string) => {
+    try {
+      return readdirSync(path);
+    } catch {
+      // Not there yet, or Gloren just deleted it.
+      return [];
+    }
+  };
   const sites = join(root(), 'sites');
   return list(sites)
     .flatMap((host) => list(join(sites, host)).map((page) => join(sites, host, page)))
@@ -306,7 +313,7 @@ test('checks a page by itself, as a stranger, and tells what changed', async () 
   await gloren.app.evaluate(() => Reflect.get(globalThis, 'latest').emit('click'));
   await expect.poll(async () => (await gloren.state()).tabs.length).toBe(count + 1);
 
-  await gloren.go('gloren://settings');
+  await gloren.settings('Versions');
   const row = gloren.ui.getByRole('listitem').filter({ hasText: 'Every day' });
   await expect(row).toContainText('Careers');
   await row.getByRole('button', { name: 'Stop' }).click();
@@ -371,7 +378,7 @@ test('checks a site with the sign-in of the person once they allowed it', async 
   expect(cookiesFor('/article')).toEqual([cookies, cookies]);
   expect(await asked()).toHaveLength(2);
 
-  await gloren.go('gloren://settings');
+  await gloren.settings('Privacy');
   const rule = gloren.ui
     .getByRole('listitem')
     .filter({ hasText: 'Gloren checks its pages with your sign-in' });
@@ -491,10 +498,12 @@ test('forgets versions with the history', async () => {
   await expect.poll(versions).toHaveLength(1);
   expect(textOf(versions()[0])).toContain('needle');
 
-  await gloren.go('gloren://settings');
+  await gloren.settings('Versions');
   await expect(ui.getByText(/^1 version of 1 page: /)).toBeVisible();
+  await gloren.settings('Privacy');
   await ui.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(ui.getByText('Deleted.')).toBeVisible();
+  await gloren.settings('Versions');
   await expect(ui.getByText('Nothing is kept yet.')).toBeVisible();
   expect(readdirSync(root()).sort()).toEqual(
     expect.arrayContaining(['README.md', 'versions.sqlite']),

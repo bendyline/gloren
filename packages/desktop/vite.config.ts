@@ -37,6 +37,8 @@ export default defineConfig({
     target: 'chrome150',
     // Inlined assets would need a looser content policy.
     assetsInlineLimit: 0,
-    rollupOptions: { input: { index: page('index.html'), status: page('status.html') } },
+    rollupOptions: {
+      input: { index: page('index.html'), status: page('status.html'), card: page('card.html') },
+    },
   },
 });

@@ -17,6 +17,12 @@
       }
     ]
   },
+  "people": { "page": "https://x.com/:name" },
+  "actions": {
+    "reply": "https://x.com/intent/tweet?in_reply_to=:id&text=:text",
+    "post": "https://x.com/intent/tweet?text=:text",
+    "longest": 280
+  },
   "entries": {
     "examples": [
       { "url": "https://x.com/electronjs", "least": 3 },
@@ -80,6 +86,29 @@
             "[data-testid='tweetText']:not(article [role='link'] *)",
             "[id$='-text']:not(article [data-href] *)",
             "div[dir='auto'][lang]:not(article [data-href] *)"
+          ],
+          "language": [
+            {
+              "at": "[data-testid='tweetText']:not(article [role='link'] *)",
+              "attribute": "lang"
+            },
+            { "at": "div[dir='auto'][lang]:not(article [data-href] *)", "attribute": "lang" }
+          ],
+          "translated": {
+            "at": ":is(span, button, div:not(:has(div))):not([data-testid='tweetText'], [data-testid='tweetText'] *, div[dir='auto'][lang], div[dir='auto'][lang] *, article [role='link'] *, article [data-href] *)",
+            "starts": "Translated from "
+          },
+          "quotes": [
+            {
+              "at": "[role='link'][data-href*='/status/']",
+              "attribute": "data-href",
+              "path": "/:author/status/*"
+            },
+            { "at": "article div[role='link'] [data-testid='User-Name'] span", "starts": "@" }
+          ],
+          "quoted": [
+            "[role='link'][data-href*='/status/'] div[dir='auto'][lang]",
+            "article div[role='link'] [data-testid='tweetText']"
           ],
           "at": [
             { "at": "a > time", "attribute": "datetime" },
@@ -154,9 +183,11 @@
           }
         },
         "marks": {
-          "liked": "[data-testid='unlike'], [data-engagement-action='unlike'], [data-engagement-action='like'] button[aria-pressed='true']"
+          "liked": "[data-testid='unlike'], [data-engagement-action='unlike'], [data-engagement-action='like'] button[aria-pressed='true']",
+          "reposted": "[data-testid='unretweet'], [data-engagement-action='unretweet'], [data-engagement-action='retweet'] button[aria-pressed='true']"
         },
-        "pictures": ":is(img[src*='//pbs.twimg.com/media/'], video[poster*='//pbs.twimg.com/']):not(article div[role='link'] *, article [data-href] *)"
+        "pictures": ":is(img[src*='//pbs.twimg.com/media/'], video[poster*='//pbs.twimg.com/']):not(article div[role='link'] *, article [data-href] *)",
+        "face": "img[src*='//pbs.twimg.com/profile_images/']:not(article div[role='link'] *, article [data-href] *)"
       }
     ]
   }

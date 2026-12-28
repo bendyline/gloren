@@ -1,11 +1,16 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { registerAiHostIpc } from '@bendyline/gezel-app-kit/electron-main';
 import { type KitHost, createKitHost } from '@bendyline/gezel-app-kit/host';
 import { type WebContents, ipcMain } from 'electron';
+import { type GezelConnection, connectGezel } from './gezel-connection.ts';
 import { assertTrustedSender } from './ipc-authority.ts';
 import type { ProfileStore } from './store.ts';
+
+/** The AI of the app, on a connection to Gezel. */
+export type Assistant = KitHost<GezelConnection>;
 
 const APP_ID = 'gloren';
 const APP_NAME = 'Gloren';
@@ -37,7 +42,7 @@ function tokenFile(path: string) {
  * turns it on. Then it uses the Gezel they have, if they connected it, or runs
  * models inside Gloren, from a folder of Gloren's own.
  */
-export function createAssistant(folder: string, store: ProfileStore): KitHost {
+export function createAssistant(folder: string, store: ProfileStore): Assistant {
   // Read before the SDK points GEZEL_HOME at the private one.
   const home = process.env.GEZEL_HOME?.trim() || join(homedir(), '.gezel');
   const tokenStorage = tokenFile(join(folder, 'gezel', 'grant'));
@@ -52,7 +57,8 @@ export function createAssistant(folder: string, store: ProfileStore): KitHost {
       },
       async connect({ interactive, onVerificationCode }) {
         const { connectDesktopEmbedding } = await import('@bendyline/gezel-app-sdk/host');
-        return connectDesktopEmbedding(
+        return connectGezel(
+          connectDesktopEmbedding,
           {
             appId: APP_ID,
             appName: APP_NAME,
@@ -81,13 +87,17 @@ export function createAssistant(folder: string, store: ProfileStore): KitHost {
       },
     },
     wording: { appName: APP_NAME },
-    // Catalogs need a runtime for embeddings that Gloren does not carry yet.
-    knowledge: false,
     log: (message) => console.warn(`[assistant] ${message}`),
   });
 }
 
-export function serveAssistant(host: KitHost, renderers: () => WebContents[]): void {
+/** Another AI in its place, for tests. The app only asks for one while it is not packaged. */
+export async function loadStandIn(path: string): Promise<Assistant> {
+  const { default: create } = await import(pathToFileURL(path).href);
+  return create();
+}
+
+export function serveAssistant(host: Assistant, renderers: () => WebContents[]): void {
   registerAiHostIpc({
     host,
     ipcMain,

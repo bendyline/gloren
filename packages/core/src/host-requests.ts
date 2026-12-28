@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import type { CARD_CHANNELS } from './advice.ts';
 import { AI_ACCESS } from './ai.ts';
 import { COMMANDS } from './commands.ts';
 import { ENTRY_KIND_NAMES } from './entries.ts';
-import type { HostMethod } from './host.ts';
+import { GO_WHERE, type HostMethod } from './host.ts';
 import {
   CHECK_EVERY,
   CLEARABLE,
@@ -21,6 +22,11 @@ const Time = z.number().int().min(-8.64e15).max(8.64e15);
 const Skip = z.number().int().min(0).max(10_000_000);
 /** The id of a file that Gloren did not make has its whole path in it. */
 const NoteId = z.string().min(1).max(2_000);
+/** An added folder, or one in it. */
+const FolderId = z
+  .string()
+  .max(2_000)
+  .regex(/^\/[^/]/);
 const Tag = z.string().min(1).max(100);
 
 const Somebody = z.union([z.literal('me'), z.strictObject({ name: z.string().min(1).max(256) })]);
@@ -42,6 +48,20 @@ const Answer = z.discriminatedUnion('kind', [
   }),
 ]);
 
+/** What was pressed on a card. */
+const Press = z.discriminatedUnion('do', [
+  z.strictObject({
+    do: z.enum([
+      ...(['dismiss', 'unfold', 'fold', 'allow', 'refuse'] as const),
+      ...(['draft', 'draft-with-note', 'find'] as const),
+    ]),
+  }),
+  z.strictObject({ do: z.literal('note'), id: NoteId }),
+  z.strictObject({ do: z.enum(['write', 'send', 'copy']), text: z.string().max(20_000) }),
+]);
+/** Of a post, or of a card in the corner. */
+const CardId = z.string().min(1).max(200);
+
 /** The exact arguments each call accepts. The app checks every call against these. */
 export const HOST_REQUESTS = {
   getAppInfo: z.tuple([]),
@@ -56,7 +76,7 @@ export const HOST_REQUESTS = {
   moveTab: z.tuple([Id, z.number().int().min(0).max(10_000)]),
   setPinned: z.tuple([Id, z.boolean()]),
   setMuted: z.tuple([Id, z.boolean()]),
-  go: z.tuple([Address, z.enum(['here', 'new-tab'])]),
+  go: z.tuple([Address, z.enum(GO_WHERE)]),
   goBack: z.tuple([]),
   goForward: z.tuple([]),
   reload: z.tuple([]),
@@ -117,13 +137,15 @@ export const HOST_REQUESTS = {
       kind: z.enum(NOTE_KINDS).nullable(),
       tag: Tag.nullable(),
       site: z.string().min(1).max(253).nullable(),
+      person: NoteId.nullable(),
+      folder: FolderId.nullable(),
       skip: Skip,
     }),
   ]),
   getNote: z.tuple([NoteId]),
   getPageNote: z.tuple([]),
   savePageText: z.tuple([]),
-  addNote: z.tuple([]),
+  addNote: z.tuple([FolderId.nullable()]),
   changeNote: z.tuple([
     NoteId,
     z.string().min(1).max(100),
@@ -134,9 +156,15 @@ export const HOST_REQUESTS = {
     }),
   ]),
   removeNote: z.tuple([NoteId]),
+  getProfilePage: z.tuple([NoteId]),
   getNotePicture: z.tuple([NoteId, z.string().min(1).max(2048)]),
   showNoteFile: z.tuple([NoteId.nullable()]),
   moveNotebook: z.tuple([]),
+  addNoteFolder: z.tuple([]),
+  removeNoteFolder: z.tuple([FolderId]),
+  showNoteFolder: z.tuple([FolderId]),
+  useInDrafts: z.tuple([FolderId.nullable(), z.boolean()]),
+  useMeaning: z.tuple([z.boolean()]),
   readPage: z.tuple([z.number().int().min(0).max(50_000_000), z.number().int().min(1).max(80_000)]),
   getAiAccess: z.tuple([]),
   allowAi: z.tuple([z.enum(AI_ACCESS), z.boolean()]),
@@ -156,6 +184,22 @@ export const HOST_REQUESTS = {
       words: z.string().max(1024),
       kind: z.enum(NOTE_KINDS).nullable(),
       tag: Tag.nullable(),
+      author: z.string().min(1).max(256).nullable(),
     }),
   ]),
+  getAdvice: z.tuple([]),
+  pressAdvice: z.tuple([CardId, Press]),
+  showAdvice: z.tuple([z.boolean()]),
+  followAdvice: z.tuple([z.boolean()]),
+  getPrompts: z.tuple([]),
+  getSetAside: z.tuple([]),
+  removeSetAside: z.tuple([RowId]),
+  keepSetAside: z.tuple([RowId]),
 } satisfies Record<HostMethod, z.ZodType>;
+
+/** The same for what the page of a card can call. */
+export const CARD_REQUESTS = {
+  ready: z.tuple([]),
+  sized: z.tuple([z.number().min(0).max(10_000)]),
+  press: z.tuple([Press]),
+} satisfies Record<Exclude<keyof typeof CARD_CHANNELS, 'show'>, z.ZodType>;

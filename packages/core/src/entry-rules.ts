@@ -13,8 +13,11 @@ const Path = z.string().max(200).regex(PATH_PATTERN);
 export const PlaceSchema = z.union([
   Selector,
   z.strictObject({
-    /** Where to look: in the item, in the element after it, or anywhere on the page. */
-    from: z.enum(['item', 'next', 'page']).optional(),
+    /**
+     * Where to look: in the item, in the element after it, or anywhere on the page. `address` is
+     * the address of the page itself, for what only that says, such as the words of a search.
+     */
+    from: z.enum(['item', 'next', 'page', 'address']).optional(),
     /** Look in the closest element around the item that fits this. */
     around: Selector.optional(),
     /** Without it, the element looked in is the one that is meant. */
@@ -37,6 +40,8 @@ export const PlaceSchema = z.union([
       .max(50)
       .regex(/^[\w-]+$/)
       .optional(),
+    /** The value is packed as base64 behind this, as in `u=a1aHR0cHM6…`, where it is `a1`. */
+    base64: z.string().max(10).optional(),
     /** The value is a number that begins with a time: 22 bits below it, since this moment. */
     snowflake: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     /** The value is a time without its zone. This is what the site means, such as `Z`. */
@@ -88,29 +93,41 @@ const AnswersSchema = z.strictObject({
 
 /**
  * What a person can do to an entry, and the site then shows on it. `liked` puts it into their
- * notebook, if they want that.
+ * notebook, if they want that. AI recommends only what a site has here.
  */
-const MARKS = ['liked'] as const;
+export const MARKS = ['liked', 'reposted'] as const;
 export type Mark = (typeof MARKS)[number];
 
-const Find = z.strictObject({
+/** Where the entries of a kind are on a page, and what they say. */
+const LOOK = {
   kind: z.string().min(1).max(40),
+  /** Each element that is an entry. */
+  item: Selector,
+  /** What tells it from all others of its kind on the site, for ever. */
+  id: PlacesSchema,
+  fields: z.record(z.string().min(1).max(40), PlacesSchema),
+};
+
+const Find = z.strictObject({
+  ...LOOK,
   /** The pages this is for. All of the site when missing. */
   pages: z.array(Path).min(1).max(50).optional(),
   /** One word, or one for each path, of which the first that fits counts. Then `pages` says nothing more. */
   list: z.union([ListKind, z.record(Path, ListKind)]),
   /** Something on the page that says that what is missing may only be elsewhere, such as a next page. */
   more: Selector.optional(),
-  /** Each element that is an entry. */
-  item: Selector,
-  /** What tells it from all others of its kind on the site, for ever. */
-  id: PlacesSchema,
-  fields: z.record(z.string().min(1).max(40), PlacesSchema),
+  /**
+   * What else is on these pages, such as the answer of an AI above the results of a search. It is
+   * kept as well, but only the list says whether a page has changed.
+   */
+  beside: z.array(z.strictObject(LOOK)).min(1).max(4).optional(),
   answers: AnswersSchema.optional(),
   /** Something in an entry that is only there once the person who is signed in did this to it. */
   marks: z.record(z.string().min(1).max(40), Selector).optional(),
   /** The pictures and films that belong to what an entry says, and not to who wrote it. */
   pictures: Selector.optional(),
+  /** The picture of whoever wrote it. One in a link counts only if that leads to their own page. */
+  face: Selector.optional(),
 });
 
 /** The part of a site's data that is about its entries. */
@@ -142,9 +159,14 @@ export interface EntryRule {
   readonly item: string;
   readonly id: readonly Place[];
   readonly fields: Readonly<Record<string, readonly Place[]>>;
+  /** Rules for what else is on the page. They have none of their own. */
+  readonly beside: readonly EntryRule[];
   readonly answers: AnswerRule | null;
   readonly marks: Readonly<Partial<Record<Mark, string>>>;
   readonly pictures: string | null;
+  readonly face: string | null;
+  /** The address of somebody's own page on the site, for `profileAt`. */
+  readonly profile: string | null;
 }
 
 export interface AnswerRule {
@@ -172,24 +194,68 @@ function answerRuleOf(answers: z.infer<typeof AnswersSchema>): AnswerRule {
   };
 }
 
+/** Somebody's own page on a site, as in `https://x.com/:name`. `name` is as in the field `author`. */
+export const profileAt = (page: string, name: string): string =>
+  page.replace(':name', () => encodeURIComponent(name));
+
+/** What a rule for something beside a list does without. */
+const NOTHING_MORE = {
+  pages: null,
+  list: 'part',
+  more: null,
+  beside: [],
+  answers: null,
+  marks: {},
+  pictures: null,
+  face: null,
+  profile: null,
+} as const;
+
+const knownFields = (kind: EntryKind, fields: Readonly<Record<string, Places>>) =>
+  Object.fromEntries(
+    Object.entries(fields).flatMap(([name, places]) =>
+      fieldType(kind, name) === null ? [] : [[name, placesOf(places)] as const],
+    ),
+  );
+
 /** The rules that this Gloren can follow. It leaves out a kind and a field that it does not know. */
-export function entryRulesOf(site: string, { finds }: EntryRules): EntryRule[] {
+export function entryRulesOf(
+  site: string,
+  { finds }: EntryRules,
+  profile: string | null,
+): EntryRule[] {
   return finds.flatMap((find): EntryRule[] => {
-    const { kind, pages, list, more, id, fields, item, answers, marks = {}, pictures } = find;
+    const { kind, pages, list, more, id, fields, item } = find;
+    const { answers, marks = {}, pictures, face, beside = [] } = find;
     if (!isEntryKind(kind)) return [];
-    const known = Object.entries(fields).filter(([name]) => fieldType(kind, name) !== null);
     const rule = {
       site,
       kind,
       more: more ?? null,
       item,
       id: placesOf(id),
-      fields: Object.fromEntries(known.map(([name, places]) => [name, placesOf(places)])),
+      fields: knownFields(kind, fields),
+      beside: beside.flatMap(({ kind, item, id, fields }): EntryRule[] =>
+        isEntryKind(kind)
+          ? [
+              {
+                ...NOTHING_MORE,
+                site,
+                kind,
+                item,
+                id: placesOf(id),
+                fields: knownFields(kind, fields),
+              },
+            ]
+          : [],
+      ),
       answers: answers && fieldType(kind, 'parent') !== null ? answerRuleOf(answers) : null,
       marks: Object.fromEntries(
         MARKS.flatMap((mark) => (marks[mark] ? [[mark, marks[mark]] as const] : [])),
       ),
       pictures: pictures ?? null,
+      face: face ?? null,
+      profile,
     };
     if (typeof list === 'string') return [{ ...rule, pages: pages ?? null, list }];
     return Object.entries(list).map(([page, list]) => ({ ...rule, pages: [page], list }));
@@ -200,18 +266,42 @@ export function entryRulesOf(site: string, { finds }: EntryRules): EntryRule[] {
 export const ruleForPath = (rules: readonly EntryRule[], path: string): EntryRule | null =>
   rules.find(({ pages }) => pages?.some((page) => fitsPath(page, path)) ?? true) ?? null;
 
+/** The rule for a kind of entry, which may be for something beside the list. */
+export const ruleForKind = (rule: EntryRule | null, kind: string): EntryRule | null =>
+  rule && ([rule, ...rule.beside].find((one) => one.kind === kind) ?? null);
+
+const unknownKind = (kind: string): string =>
+  `unknown kind "${kind}", known are ${Object.keys(ENTRY_KINDS).join(', ')}`;
+
+/** What is wrong with what a rule says about something beside its list. */
+function besideProblems(at: string, find: z.infer<typeof Find>): string[] {
+  return (find.beside ?? []).flatMap(({ kind, fields }, index, all) => {
+    const here = `${at}.beside.${index}`;
+    if (!isEntryKind(kind)) return [`${here}: ${unknownKind(kind)}`];
+    const isTwice = [find, ...all.slice(0, index)].some((one) => one.kind === kind);
+    return [
+      ...(isTwice ? [`${here}: there is a rule for the kind "${kind}" already`] : []),
+      ...Object.keys(fields)
+        .filter((name) => fieldType(kind, name) === null)
+        .map((name) => `${here}: ${kind === 'answer' ? 'an' : 'a'} ${kind} has no "${name}"`),
+    ];
+  });
+}
+
 /** What is wrong with the rules in ways that the schema cannot say. */
 export function entryRuleProblems({ finds }: EntryRules): string[] {
-  return finds.flatMap(({ kind, pages, list, more, fields, answers, marks = {} }, index) => {
+  return finds.flatMap((find, index) => {
+    const { kind, pages, list, more, fields, answers, marks = {}, face } = find;
     const at = `entries.finds.${index}`;
     if (!isEntryKind(kind)) {
-      return [`${at}: unknown kind "${kind}", known are ${Object.keys(ENTRY_KINDS).join(', ')}`];
+      return [`${at}: ${unknownKind(kind)}`];
     }
     const unknown = Object.keys(fields).filter((name) => fieldType(kind, name) === null);
     const lists = typeof list === 'string' ? [list] : Object.values(list);
     const wrong = (is: boolean, says: string) => (is ? [`${at}: ${says}`] : []);
     return [
       ...unknown.map((name) => `${at}: a ${kind} has no "${name}"`),
+      ...besideProblems(at, find),
       ...Object.keys(marks)
         .filter((mark) => !MARKS.some((known) => known === mark))
         .map((mark) => `${at}: unknown mark "${mark}", known are ${MARKS.join(', ')}`),
@@ -238,6 +328,10 @@ export function entryRuleProblems({ finds }: EntryRules): string[] {
       ...wrong(
         answers !== undefined && Object.keys(answers).length === 0,
         '"answers" says nothing',
+      ),
+      ...wrong(
+        face !== undefined && !Object.hasOwn(fields, 'author'),
+        'without "author", nobody can tell whose "face" it is',
       ),
     ];
   });

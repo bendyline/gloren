@@ -1,6 +1,6 @@
 import type { GlorenHost, Note, OnlyLink } from '@bendyline/gloren';
 import { useId, useState } from 'react';
-import { dayOf, whenOf } from './text.ts';
+import { whenOf } from './text.ts';
 import { changeTags, useWriting } from './use-writing.ts';
 import { TextButton } from './versions.tsx';
 
@@ -18,12 +18,13 @@ export function OwnWords({
 }) {
   const { text, write, save, isSaved, failure, other, settle } = useWriting(host, note);
   const isOwn = note.kind === 'note';
+  const about = note.kind === 'person' ? 'Your words about them' : 'Your words about it';
   return (
     <div className="gl-own-words">
       <textarea
         className="gl-input"
         aria-label={isOwn ? 'Note' : 'Your words'}
-        placeholder={isOwn ? 'Write something' : 'Your words about it'}
+        placeholder={isOwn ? 'Write something' : about}
         // biome-ignore lint/a11y/noAutofocus: the person opened this to write.
         autoFocus={autoFocus}
         value={text}
@@ -165,14 +166,6 @@ export function PageNoteCard({
 /** For the middle of a sentence. */
 export const whenInText = (at: number): string =>
   whenOf(at).replace(/^(?:Today|Yesterday)/, (day) => day.toLowerCase());
-
-/** What a note is and where it is from, in a few words. */
-export function aboutNote(note: Pick<Note, 'kind' | 'author' | 'name' | 'site' | 'publishedAt'>) {
-  const by = note.author && note.kind === 'post' ? `@${note.author}` : (note.name ?? note.author);
-  return [by, note.site, note.publishedAt && dayOf(note.publishedAt)].filter(
-    (part): part is string => !!part,
-  );
-}
 
 /** Says what is wrong with the folder, and leads to what helps. */
 export function NotebookTrouble({

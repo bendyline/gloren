@@ -1,5 +1,13 @@
 import type { AiHost } from '@bendyline/gezel-app-kit';
-import type { GlorenHost, Settings, TabState, WindowState } from '@bendyline/gloren';
+import {
+  type AdviceBrief,
+  type GlorenHost,
+  type Settings,
+  type SidePane,
+  type TabState,
+  type WindowState,
+  internalUrl,
+} from '@bendyline/gloren';
 import {
   type CSSProperties,
   useCallback,
@@ -10,7 +18,8 @@ import {
 } from 'react';
 import { AddressBar } from './address-bar.tsx';
 import { FindBar } from './find-bar.tsx';
-import { Icon, IconButton } from './icons.tsx';
+import { Icon, IconButton, Sunrise } from './icons.tsx';
+import { NotebookPane } from './notebook-pane.tsx';
 import { InternalPageView } from './pages.tsx';
 import { PaneEdge } from './pane-edge.tsx';
 import {
@@ -27,6 +36,7 @@ import {
 } from './pane-size.ts';
 import { Problem } from './problem.tsx';
 import { RequestBar } from './request-bar.tsx';
+import type { SettingsTab } from './settings.tsx';
 import { TabPane } from './tab-pane.tsx';
 import { Toolbox } from './toolbox.tsx';
 
@@ -34,8 +44,14 @@ export interface BrowserProps {
   readonly host: GlorenHost;
   readonly ai: AiHost;
   readonly first: WindowState;
-  /** How the person left the tabs and the toolbox. */
-  readonly pane: PaneSize & Pick<Settings, 'toolboxWidth' | 'toolboxOpen'>;
+  /** How the person left the tabs, and what was beside the page. */
+  readonly pane: PaneSize & Pick<Settings, 'toolboxWidth' | 'toolboxOpen' | 'notebookOpen'>;
+}
+
+/** A pop-up has neither, and what a private window shows is not for the notebook. */
+function sideAtFirst(kind: WindowState['kind'], pane: BrowserProps['pane']): SidePane | null {
+  if (pane.toolboxOpen && kind !== 'popup') return 'toolbox';
+  return pane.notebookOpen && kind === 'normal' ? 'notebook' : null;
 }
 
 /** In a narrower window the tabs are always a toolbar, to leave room for the page. */
@@ -43,15 +59,19 @@ const NARROW = window.matchMedia('(max-width: 760px)');
 
 /**
  * All of a window but the web page. The page has a stage of its own, raised above a quiet frame: the
- * title bar, which is also the toolbar, the tabs at the left, and the toolbox at the right.
+ * title bar, which is also the toolbar, the tabs at the left, and at the right the toolbox or the
+ * notebook.
  */
 export function Browser({ host, ai, first, pane }: BrowserProps) {
   const [state, setState] = useState(first);
-  /** Once opened it stays, out of sight, so that a conversation in it does too. */
-  const [toolbox, setToolbox] = useState<'never' | 'closed' | 'open'>(
-    pane.toolboxOpen && first.kind !== 'popup' ? 'open' : 'never',
-  );
-  const toggleToolbox = () => setToolbox((now) => (now === 'open' ? 'closed' : 'open'));
+  /** What is at the right. Only one at a time, so that the page keeps its room. */
+  const [side, setSide] = useState(() => sideAtFirst(first.kind, pane));
+  /** Once opened the toolbox stays, out of sight, so that a conversation in it does too. */
+  const [hasToolbox, setHasToolbox] = useState(side === 'toolbox');
+  const toggleSide = useCallback((pane: SidePane) => {
+    setSide((now) => (now === pane ? null : pane));
+    if (pane === 'toolbox') setHasToolbox(true);
+  }, []);
   const [suggesting, setSuggesting] = useState(false);
   const [paneSize, setPaneSize] = useState<PaneSize>(pane);
   const [toolboxWidth, setToolboxWidth] = useState(pane.toolboxWidth);
@@ -60,11 +80,15 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
   const [asked, setAsked] = useState('');
   /** Which note the notebook should show as it opens. */
   const [note, setNote] = useState<string | null>(null);
-  const openNote = (id: string) => {
-    setNote(id);
-    void host.run('notebook');
-  };
+  const openNote = useCallback(
+    (id: string) => {
+      setNote(id);
+      void host.run('notebook');
+    },
+    [host],
+  );
   const noteShown = useCallback(() => setNote(null), []);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const narrow = useNarrow();
   const stage = useRef<HTMLDivElement>(null);
   const tab = state.tabs.find(({ id }) => id === state.activeId) ?? null;
@@ -73,18 +97,24 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
     () =>
       host.onEvent((event) => {
         if (event.kind === 'window') setState(event.state);
-        if (event.kind === 'toggle-toolbox') {
-          setToolbox((now) => (now === 'open' ? 'closed' : 'open'));
+        if (event.kind === 'toggle-side') toggleSide(event.pane);
+        if (event.kind === 'show-note') openNote(event.id);
+        if (event.kind === 'advice' && event.open) {
+          setSide('toolbox');
+          setHasToolbox(true);
         }
       }),
-    [host],
+    [host, toggleSide, openNote],
   );
   useInsets(host, stage);
   useEffect(() => {
     // As with the widths, a private window changes nothing in the profile.
-    if (toolbox === 'never' || first.kind !== 'normal') return;
-    void host.changeSettings({ toolboxOpen: toolbox === 'open' });
-  }, [host, toolbox, first.kind]);
+    if (first.kind !== 'normal') return;
+    void host.changeSettings({
+      toolboxOpen: side === 'toolbox',
+      notebookOpen: side === 'notebook',
+    });
+  }, [host, side, first.kind]);
   // While the edge of the pane is dragged, the mouse may run ahead and over the page.
   useRaised(host, suggesting || resizing);
 
@@ -100,7 +130,7 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
     if (done && state.kind === 'normal') void host.changeSettings({ toolboxWidth: width });
   };
   const size = {
-    '--gl-toolbox-width': `min(${toolboxWidth}px, max(${TOOLBOX_NARROWEST}px, 40vw))`,
+    '--gl-toolbox-width': `clamp(${TOOLBOX_NARROWEST}px, ${toolboxWidth}px, 40vw)`,
     '--gl-pane-width': compact ? `${TOOLBAR_WIDTH}px` : `min(${paneSize.paneWidth}px, 40vw)`,
   };
   return (
@@ -109,7 +139,7 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
       style={size as CSSProperties}
       data-compact={compact || undefined}
       data-resizing={resizing || undefined}
-      data-toolbox={toolbox === 'open' || undefined}
+      data-side={side ?? undefined}
       data-kind={state.kind}
       data-platform={state.platform}
       data-full-screen={state.windowFullScreen || undefined}
@@ -122,8 +152,8 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
             host={host}
             state={state}
             tab={tab}
-            toolbox={toolbox === 'open'}
-            onToolbox={toggleToolbox}
+            side={side}
+            onSide={toggleSide}
             onSuggesting={setSuggesting}
             onNote={openNote}
           />
@@ -156,19 +186,22 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
           <div ref={stage} className="gl-stage">
             <Content
               host={host}
+              ai={ai}
               state={state}
               tab={tab}
               asked={asked}
               onAsked={() => setAsked('')}
               note={note}
               onNote={noteShown}
+              settingsTab={settingsTab}
+              onSettingsTab={setSettingsTab}
             />
           </div>
         </div>
         {!isPopup &&
-          (toolbox === 'open' ? (
+          (side ? (
             <PaneEdge
-              label="Width of the toolbox"
+              label={`Width of the ${side}`}
               grows="left"
               size={toolboxWidth}
               width={fitToolbox(toolboxWidth, window.innerWidth)}
@@ -183,19 +216,33 @@ export function Browser({ host, ai, first, pane }: BrowserProps) {
           ) : (
             <div className="gl-edge" />
           ))}
-        {toolbox !== 'never' && (
-          <aside className="gl-side" aria-label="Toolbox" hidden={toolbox !== 'open'}>
+        {hasToolbox && (
+          <aside className="gl-side" aria-label="Toolbox" hidden={side !== 'toolbox'}>
             <Toolbox
               host={host}
               ai={ai}
               tab={tab}
               kind={state.kind}
-              visible={toolbox === 'open'}
-              onClose={toggleToolbox}
+              visible={side === 'toolbox'}
+              onClose={() => toggleSide('toolbox')}
               onCollection={(search) => {
                 setAsked(search);
                 void host.run('collection');
               }}
+              onNote={openNote}
+              onAiSettings={() => {
+                setSettingsTab('ai');
+                void host.run('settings');
+              }}
+            />
+          </aside>
+        )}
+        {side === 'notebook' && (
+          <aside className="gl-side" aria-label="Notebook">
+            <NotebookPane
+              host={host}
+              tab={tab}
+              onClose={() => toggleSide('notebook')}
               onNote={openNote}
             />
           </aside>
@@ -210,22 +257,29 @@ function Toolbar({
   host,
   state,
   tab,
-  toolbox,
-  onToolbox,
+  side,
+  onSide,
   onSuggesting,
   onNote,
 }: {
   host: GlorenHost;
   state: WindowState;
   tab: TabState | null;
-  toolbox: boolean;
-  onToolbox: () => void;
+  side: SidePane | null;
+  onSide: (pane: SidePane) => void;
   onSuggesting: (open: boolean) => void;
   onNote: (id: string) => void;
 }) {
   return (
     <div className="gl-toolbar" role="toolbar" aria-label="Navigation">
       <div className="gl-steps">
+        <IconButton
+          name="gloren"
+          label="Gloren home"
+          filled
+          // A pinned tab keeps its page, as it does when the person types an address.
+          onClick={() => host.go(internalUrl('newtab'), tab?.pinned ? 'new-tab' : 'here')}
+        />
         <IconButton
           name="back"
           label="Back"
@@ -254,12 +308,27 @@ function Toolbar({
         host={host}
         tab={tab}
         isPrivate={state.kind === 'private'}
+        isMac={state.platform === 'mac'}
         onSuggesting={onSuggesting}
         onNote={onNote}
       />
       <div className="gl-actions">
+        {tab?.advice && <AdviceButton host={host} advice={tab.advice} />}
         <DownloadsButton host={host} running={state.downloadsRunning} />
-        <IconButton name="toolbox" label="Toolbox" pressed={toolbox} onClick={onToolbox} />
+        {state.kind === 'normal' && (
+          <IconButton
+            name="notebook"
+            label="Notebook"
+            pressed={side === 'notebook'}
+            onClick={() => onSide('notebook')}
+          />
+        )}
+        <IconButton
+          name="toolbox"
+          label="Toolbox"
+          pressed={side === 'toolbox'}
+          onClick={() => onSide('toolbox')}
+        />
         <IconButton
           name="menu"
           label="Menu"
@@ -276,20 +345,26 @@ function Toolbar({
 /** What fills the place of the web page when no web page does. */
 function Content({
   host,
+  ai,
   state,
   tab,
   asked,
   onAsked,
   note,
   onNote,
+  settingsTab,
+  onSettingsTab,
 }: {
   host: GlorenHost;
+  ai: AiHost;
   state: WindowState;
   tab: TabState | null;
   asked: string;
   onAsked: () => void;
   note: string | null;
   onNote: () => void;
+  settingsTab: SettingsTab;
+  onSettingsTab: (tab: SettingsTab) => void;
 }) {
   if (tab?.internal) {
     return (
@@ -297,11 +372,14 @@ function Content({
         <InternalPageView
           page={tab.internal}
           host={host}
+          ai={ai}
           kind={state.kind}
           asked={asked}
           onAsked={onAsked}
           note={note}
           onNote={onNote}
+          settingsTab={settingsTab}
+          onSettingsTab={onSettingsTab}
         />
       </main>
     );
@@ -333,6 +411,26 @@ function Horizon({ tab }: { tab: TabState | null }) {
       aria-valuemax={100}
       aria-valuenow={{ idle: 100, waiting: 20, receiving: 50, rendering: 80 }[load]}
     />
+  );
+}
+
+/** Only on sites whose posts Gloren knows what to do with. */
+function AdviceButton({
+  host,
+  advice: { reading, count },
+}: { host: GlorenHost; advice: AdviceBrief }) {
+  const label = reading
+    ? 'Stop reading the posts'
+    : `Recommend what to do with these posts${count > 0 ? `, ${count} now` : ''}`;
+  return (
+    <IconButton
+      name="dawn"
+      icon={reading ? <Sunrise /> : undefined}
+      label={label}
+      onClick={() => host.run('recommend')}
+    >
+      {count > 0 && <span className="gl-badge">{count}</span>}
+    </IconButton>
   );
 }
 
