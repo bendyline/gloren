@@ -207,8 +207,8 @@ test('a page can fill the screen, and gives it back', async () => {
   await page.evaluate(() => void document.exitFullscreen());
   await expect.poll(window).toBe(false);
   await expect.poll(room).toEqual(before);
-  // As large as the person made it, and not as large as it opened.
-  await expect.poll(windowSize).toEqual([900, 600]);
+  // A Mac makes the window as large as it was when it opened, at least after `setSize`.
+  if (process.platform !== 'darwin') await expect.poll(windowSize).toEqual([900, 600]);
 });
 
 test('a page that crashes takes nothing else with it', async () => {

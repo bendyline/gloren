@@ -11,8 +11,8 @@ const UNSEEN = 16;
 
 /**
  * Where a window opens: where it was, if that part of a screen is still there, and never larger than
- * the screen. A Mac cuts what is larger, but comes back to the size that it was asked for first once
- * a page has filled the screen, whatever the person made of the window since.
+ * the screen. A Mac cuts what is larger, but may come back to the size that it was asked for first
+ * after a page has filled the screen, and then a part of the window is out of sight.
  */
 export function placeWindow(
   { x, y, width = 1280, height = 860 }: Partial<Rectangle>,
