@@ -181,7 +181,8 @@ test('recommends an upvote or a reply for the posts of a list on Reddit', async 
         redditPost('a4', 'A lamp at dusk', { by: 'mara', more: 'voted' }),
         redditPost('a5', 'Low tide today'),
       ].join(''),
-    ),
+      // Low enough that the first four are in view, also on a small screen.
+    ).replace('min-height: 200px', 'min-height: 130px'),
   );
   const page = await visit('/');
   await answerAll(2, 'I use vinegar.');

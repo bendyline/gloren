@@ -172,15 +172,29 @@ test('a page can fill the screen, and gives it back', async () => {
   const size = () => page.evaluate(() => innerWidth * innerHeight);
   const window = () =>
     gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFullScreen());
+  await gloren.app.evaluate(({ BaseWindow }) => {
+    const [window] = BaseWindow.getAllWindows();
+    // It fits on every screen. A window that was cut to fit may come back larger.
+    window?.setSize(900, 600);
+    window?.once('enter-full-screen', () => Reflect.set(globalThis, 'isThere', true));
+  });
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
   const before = await size();
   await page.click('h1');
   await expect.poll(window).toBe(true);
+  // A Mac takes its time to get there, and until then it does not go back.
+  if (process.platform === 'darwin') {
+    await expect
+      .poll(() => gloren.app.evaluate(() => Reflect.get(globalThis, 'isThere')))
+      .toBe(true);
+  }
   // The window may be large before the page hears that it fills the screen. Until then, the page
   // cannot give it back.
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
   // The page has the room of the toolbar, too.
   await expect.poll(size).toBeGreaterThan(before);
-  await page.evaluate(() => document.exitFullscreen());
+  // Without an answer, for which a page that is not drawn would wait forever.
+  await page.evaluate(() => void document.exitFullscreen());
   await expect.poll(window).toBe(false);
   await expect.poll(size).toBe(before);
 });

@@ -8,6 +8,13 @@ import { type ElectronApplication, type Page, _electron, expect } from '@playwri
 // Outside Electron, the `electron` package exports the path to its executable.
 const executablePath = createRequire(import.meta.url)('electron') as string;
 const desktopRoot = resolve(import.meta.dirname, '..');
+/**
+ * Whether to keep the windows out of the way of whoever works here: nobody sees them, and they never
+ * take the keyboard. CI has nobody to disturb, so it tests them as people have them, and so does
+ * `GLOREN_SHOW=1` anywhere.
+ */
+const isQuiet = process.platform === 'win32' && !process.env.CI && process.env.GLOREN_SHOW !== '1';
+const quiet = isQuiet ? ['-r', join(import.meta.dirname, 'quiet.cjs')] : [];
 
 export interface Gloren {
   readonly app: ElectronApplication;
@@ -20,8 +27,8 @@ export interface Gloren {
   /** Open a tab of the settings. */
   settings(tab: 'General' | 'AI' | 'Prompts' | 'Notebook' | 'Versions' | 'Privacy'): Promise<void>;
   /**
-   * Press a key with Ctrl in the page at this address, or in the interface. Keys that Playwright
-   * presses go straight into a page, past the shortcuts of the browser.
+   * Press a key with Ctrl, or Cmd on a Mac, in the page at this address or in the interface. Keys
+   * that Playwright presses go straight into a page, past the shortcuts of the browser.
    */
   press(keyCode: string, modifiers: readonly 'shift'[], url?: string): Promise<void>;
   /** The latest web page at this address, once it is there. */
@@ -49,7 +56,7 @@ export async function launch(
     executablePath,
     // Follow the app, where Playwright would force the light theme.
     colorScheme: null,
-    args: [...args, desktopRoot, `--user-data-dir=${join(folder, 'data')}`],
+    args: [...quiet, ...args, desktopRoot, `--user-data-dir=${join(folder, 'data')}`],
     // Never the Gezel or the notebook of whoever runs this.
     env: {
       ...(process.env as Record<string, string>),
@@ -70,9 +77,6 @@ export async function launch(
   await expect.poll(() => app.windows().some(isInterface)).toBe(true);
   const ui = app.windows().find(isInterface) as Page;
   await ui.getByRole('tab').first().waitFor();
-  // A new window is no larger than the screen, which is small where CI runs. A test counts on the
-  // room of a usual one, for the posts in view or a click beside a dialog.
-  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(1280, 860));
   /** Type into the address bar and go. */
   const go = async (text: string) => {
     const address = ui.getByRole('combobox', { name: 'Address and search' });
@@ -101,14 +105,29 @@ export async function launch(
     },
     press: (keyCode, modifiers, url = ui.url()) =>
       app.evaluate(
-        ({ webContents }, { url, keyCode, modifiers }) => {
+        ({ webContents, Menu }, { url, keyCode, modifiers, isInterface, isQuiet }) => {
           const target = webContents.getAllWebContents().findLast((one) => one.getURL() === url);
+          const isMac = process.platform === 'darwin';
+          let isTaken = false;
+          target?.once('before-input-event', (event) => {
+            isTaken = event.defaultPrevented;
+          });
           target?.focus();
           for (const type of ['keyDown', 'keyUp'] as const) {
-            target?.sendInputEvent({ type, keyCode, modifiers: ['control', ...modifiers] });
+            const main = isMac ? 'meta' : 'control';
+            target?.sendInputEvent({ type, keyCode, modifiers: [main, ...modifiers] });
           }
+          if (!(isMac || isQuiet) || !isInterface || isTaken) return;
+          // The menu bar of a Mac only hears keys that come from the system, and elsewhere the menu
+          // only hears those of the window in front, which a quiet one never is. So choose its item.
+          const shortcut = ['CmdOrCtrl', ...modifiers.map(() => 'Shift'), keyCode].join('+');
+          const item = Menu.getApplicationMenu()
+            ?.items.flatMap(({ submenu }) => submenu?.items ?? [])
+            .find(({ accelerator }) => accelerator === shortcut);
+          if (!item) throw new Error(`Nothing in the menu has ${shortcut}`);
+          item.click();
         },
-        { url, keyCode, modifiers },
+        { url, keyCode, modifiers, isInterface: url === ui.url(), isQuiet },
       ),
     async page(url) {
       const fits = (page: Page) => {

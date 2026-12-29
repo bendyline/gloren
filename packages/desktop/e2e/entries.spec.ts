@@ -459,6 +459,13 @@ test('shows posts as they looked, also one that is gone', async () => {
       .find((one) => one.isVisible())
       ?.close();
   });
+  // On a Mac, Gloren stays open without a window.
+  if (process.platform === 'darwin') {
+    const windows = () =>
+      gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length);
+    await expect.poll(windows).toBe(0);
+    await gloren.close();
+  }
   await gloren.gone;
 });
 

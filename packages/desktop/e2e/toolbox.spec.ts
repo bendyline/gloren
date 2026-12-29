@@ -143,7 +143,10 @@ test('has a textbox for AI, and nothing of it runs before the first question', a
   const add = toolbox.getByRole('button', { name: 'Add model…' });
   const dialog = gloren.ui.getByRole('dialog', { name: 'Add a model' });
   const waysOut = [
-    () => gloren.ui.mouse.click(300, 600),
+    async () => {
+      const { x = 0, y = 0 } = (await dialog.boundingBox()) ?? {};
+      await gloren.ui.mouse.click(x - 20, y + 20);
+    },
     () => gloren.ui.keyboard.press('Escape'),
     () => dialog.getByRole('button', { name: 'Close', exact: true }).click(),
     () => dialog.getByRole('button', { name: 'Done' }).click(),

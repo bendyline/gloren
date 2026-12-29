@@ -287,7 +287,8 @@ test('opens the form of the site with a draft, which is in no history', async ()
   expect(visited.map(({ url }) => new URL(url).pathname)).toEqual(['/home']);
   expect(await call('suggest', 'intent')).toEqual([]);
 
-  // A post of their own has a card in the corner.
+  // A post of their own has a card in the corner. On a small screen, that takes the room of the tabs.
+  await gloren.ui.getByRole('separator', { name: 'Width of the tabs' }).dblclick();
   await button().click();
   const own = await card('You could tell how you clean a lens.');
   await own.getByRole('button', { name: 'Draft it' }).click();
@@ -446,7 +447,8 @@ test('leaves out posts in other languages, also those that the site translated',
       said(6, 'en', 'Translated from Chinese poems, my book is out'),
       // X is wrong about it.
       said(7, 'tl', 'The keeper gives his lamp to the museum'),
-    ),
+      // Low enough that all are in view or right below it, also on a small screen.
+    ).replace('height: 240px', 'height: 160px'),
   );
   site.set('/foobar', timeline(said(8, 'ja', '霧が出ています'), said(9, 'zh', '灯塔')));
   await visit();

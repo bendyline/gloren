@@ -21,11 +21,13 @@ export function showCopy(id: number, copy: OpenCopy, openUrl: (url: string) => v
     height: 860,
     title: `Kept on ${when}: ${copy.title || copy.url}`,
     backgroundColor: '#ffffff',
+    show: false,
     webPreferences: {
       ...COPY_PREFERENCES,
       session: copySession(`copy-${id}`, () => copy),
     },
   });
+  window.show();
   windows.set(id, window);
   window.once('closed', () => windows.delete(id));
   // Its shortcuts would act on another window.
