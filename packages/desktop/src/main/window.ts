@@ -31,6 +31,7 @@ import { reservedCommand } from './shortcuts.ts';
 import type { Space } from './space.ts';
 import { type SavedTab, type SavedWindow, atStart } from './store.ts';
 import { type Opening, Tab, type TabOwner, hostOf } from './tab.ts';
+import { placeWindow } from './window-place.ts';
 
 const PRELOAD = join(import.meta.dirname, '..', 'preload', 'preload.cjs');
 const ASSETS = join(import.meta.dirname, '..', '..', 'assets');
@@ -106,11 +107,8 @@ export class GlorenWindow implements TabOwner {
     this.#app = host;
     this.kind = kind;
     this.space = space;
-    const place = onScreen(saved?.bounds ?? bounds ?? null);
     this.window = new BaseWindow({
-      width: 1280,
-      height: 860,
-      ...place,
+      ...placeWindow(saved?.bounds ?? bounds ?? {}, screen),
       // The toolbar needs its room beside the window buttons.
       minWidth: kind === 'popup' ? 320 : 560,
       minHeight: 300,
@@ -704,18 +702,4 @@ export class GlorenWindow implements TabOwner {
     });
     return response === 0;
   }
-}
-
-/** Where the window was, if that part of a screen is still there. */
-function onScreen(bounds: Partial<Electron.Rectangle> | null): Partial<Electron.Rectangle> {
-  if (!bounds) return {};
-  const { x, y, width = 1280, height = 860 } = bounds;
-  if (x === undefined || y === undefined) return { width, height };
-  const { workArea } = screen.getDisplayMatching({ x, y, width, height });
-  const visible =
-    x < workArea.x + workArea.width - 60 &&
-    x + width > workArea.x + 60 &&
-    y >= workArea.y - 10 &&
-    y < workArea.y + workArea.height - 60;
-  return visible ? { x, y, width, height } : { width, height };
 }

@@ -169,7 +169,7 @@ test('a page may take Ctrl+F, but not Ctrl+W', async () => {
 
 test('a page can fill the screen, and gives it back', async () => {
   const page = await open('/film');
-  /** What the interface keeps for itself. The size of the window is up to the system. */
+  /** What the interface keeps for itself. */
   const room = async () => {
     const sizeOf = (one: Page) => one.evaluate(() => [innerWidth, innerHeight] as const);
     const [[width, height], [pageWidth, pageHeight]] = [
@@ -182,8 +182,13 @@ test('a page can fill the screen, and gives it back', async () => {
     gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFullScreen());
   await gloren.app.evaluate(({ BaseWindow }) => {
     const [window] = BaseWindow.getAllWindows();
+    window?.setSize(900, 600);
     window?.once('enter-full-screen', () => Reflect.set(globalThis, 'isThere', true));
   });
+  const windowSize = () =>
+    gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getSize());
+  await expect.poll(windowSize).toEqual([900, 600]);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
   const before = await room();
   expect(Math.min(...before)).toBeGreaterThan(0);
   await page.click('h1');
@@ -202,6 +207,8 @@ test('a page can fill the screen, and gives it back', async () => {
   await page.evaluate(() => void document.exitFullscreen());
   await expect.poll(window).toBe(false);
   await expect.poll(room).toEqual(before);
+  // As large as the person made it, and not as large as it opened.
+  await expect.poll(windowSize).toEqual([900, 600]);
 });
 
 test('a page that crashes takes nothing else with it', async () => {
