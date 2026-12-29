@@ -345,7 +345,8 @@ hr.gl-edge:focus-visible::after {
   color: var(--gl-quiet);
 }
 
-/* The page asks something, or is not what it was. What a site counts is in its title already. */
+/* The page asks something, or is not what it was. What a site counts is in its title already, unless
+   the tab is pinned. */
 .gl-tab-notice {
   flex: none;
   width: 7px;
@@ -356,6 +357,20 @@ hr.gl-edge:focus-visible::after {
 
 [data-notice="unread"] .gl-tab-notice {
   display: none;
+}
+
+:is([data-pinned], [data-compact]) [data-notice="unread"] .gl-tab-notice {
+  display: block;
+  width: auto;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  color: var(--gl-on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
 }
 
 .gl-tab-button {
@@ -2444,19 +2459,8 @@ input.gl-note-heading {
 }
 
 [data-compact] [data-notice="unread"] .gl-tab-notice {
-  display: block;
   top: 2px;
   right: 2px;
-  width: auto;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 8px;
-  color: var(--gl-on-accent);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
 }
 
 [data-compact] .gl-tab[data-audible]:not([data-notice])::after {

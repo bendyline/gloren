@@ -15,3 +15,5 @@ const COUNT = /^\s*\((\d{1,3}(?:[.,]\d{3})+|\d{1,6})\+?\)\s/;
  */
 export const unreadIn = (title: string): number =>
   Number(COUNT.exec(title)?.[1]?.replace(/[.,]/g, '') ?? 0);
+
+export const withoutUnread = (title: string): string => title.replace(COUNT, '');

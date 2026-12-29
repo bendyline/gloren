@@ -75,6 +75,7 @@ export const HOST_REQUESTS = {
   activateTab: z.tuple([Id]),
   moveTab: z.tuple([Id, z.number().int().min(0).max(10_000)]),
   setPinned: z.tuple([Id, z.boolean()]),
+  goToPin: z.tuple([Id]),
   setMuted: z.tuple([Id, z.boolean()]),
   go: z.tuple([Address, z.enum(GO_WHERE)]),
   goBack: z.tuple([]),

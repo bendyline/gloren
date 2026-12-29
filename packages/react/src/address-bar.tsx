@@ -94,7 +94,7 @@ export function AddressBar({
     input.current?.blur();
   };
   /** A pinned tab keeps its page, and only loads it again. One that is still empty has none. */
-  const keepsPage = !!tab?.pinned && tab.internal !== 'newtab';
+  const keepsPage = !!tab?.pin && tab.internal !== 'newtab';
   const go = (text: string, inNewTab: boolean) =>
     host.go(text, inNewTab || (keepsPage && text.trim() !== address) ? 'new-tab' : 'here');
   const take = (choice: Choice | undefined, inNewTab: boolean) => {
@@ -184,7 +184,7 @@ export function AddressBar({
           {Math.round(tab.zoom * 100)}%
         </span>
       )}
-      {tab && (tab.pinned || tab.internal !== 'newtab') && (
+      {tab && (tab.pin || tab.internal !== 'newtab') && (
         <IconButton
           name="pin"
           // Off again once the person went on to another page, so that they can pin that one, too.

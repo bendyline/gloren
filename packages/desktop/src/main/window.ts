@@ -492,16 +492,23 @@ export class GlorenWindow implements TabOwner {
   setPinned(tab: Tab, pinned: boolean): void {
     const { pin } = tab;
     if (pinned ? tab.atPin : !pin) return;
-    tab.pin = pinned ? { url: tab.url, title: tab.title } : null;
+    tab.pin = pinned ? tab.asPin() : null;
     if (!pinned || !pin) {
       this.move(tab, pinned ? this.#tabs.length : 0);
       return;
     }
     if (isWebUrl(pin.url)) {
-      const first = Tab.saved(this, { internal: null, pin, entries: [pin], index: 0 }, null);
+      const entries = [{ url: pin.url, title: pin.title }];
+      const first = Tab.saved(this, { internal: null, pin, entries, index: 0 }, null);
+      first.pin = pin;
       this.#put(first, this.#tabs.indexOf(tab));
     }
     this.changed();
+  }
+
+  goToPin(tab: Tab): void {
+    tab.goToPin();
+    this.activate(tab);
   }
 
   async closeTab(tab: Tab): Promise<void> {

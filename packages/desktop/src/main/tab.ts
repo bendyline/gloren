@@ -6,6 +6,7 @@ import {
   type LoadStep,
   type PageProblem,
   type PageRequest,
+  type PinState,
   type RequestAnswer,
   type Security,
   type SitePermission,
@@ -15,7 +16,9 @@ import {
   isSamePage,
   isWebUrl,
   originOf,
+  parseInternalUrl,
   unreadIn,
+  withoutUnread,
 } from '@bendyline/gloren';
 import {
   type BrowserWindowConstructorOptions,
@@ -29,7 +32,7 @@ import {
 import { iconFrom, pagePicture } from './page-text.ts';
 import { mayOpenExternally } from './permissions.ts';
 import type { Space } from './space.ts';
-import { PICTURE_ICON, type PinnedPage, type SavedTab, newId } from './store.ts';
+import { PICTURE_ICON, type PinnedPage, type SavedTab, indexOfPin, newId } from './store.ts';
 
 const ABORTED = -3;
 /** Failures to connect at all, after which plain HTTP is worth a try. Never a bad certificate. */
@@ -109,6 +112,12 @@ interface SiteIcon {
 const isOwnIcon = (icon: SiteIcon | null | undefined): icon is SiteIcon =>
   !!icon && !icon.url.startsWith(PICTURE_ICON);
 
+/** What the person pinned, as it was then. Its title is empty until the page has loaded. */
+export interface TabPin extends PinnedPage {
+  /** A `data:` URL. */
+  readonly icon: string | null;
+}
+
 /** `gone`: the page left, or the tab closed, before the person answered. */
 type Settled = RequestAnswer | { readonly kind: 'gone' };
 
@@ -121,8 +130,8 @@ export class Tab {
   readonly id = newId();
   readonly owner: TabOwner;
   view: WebContentsView | null = null;
-  /** What the person pinned. Only the window changes this, as it also has to move the tab. */
-  pin: PinnedPage | null = null;
+  /** Only the window pins and unpins, as it also has to move the tab. */
+  pin: TabPin | null = null;
 
   #internal: InternalPage | null = null;
   /** Whether the built-in page comes before the web page, as a new tab does, or was opened over it. */
@@ -167,10 +176,12 @@ export class Tab {
     const tab = internal ? Tab.internal(owner, internal) : new Tab(owner);
     if (saved.entries.length > 0) tab.#saved = saved;
     if (internal && saved.entries.length > 0) tab.#internalFirst = false;
-    tab.pin = saved.pin;
     // The page only loads when the person goes there, and until then the icon says what it is.
+    const iconOf = (page: string) => owner.space.store?.getIcon(page) ?? null;
+    const { pin } = saved;
+    if (pin) tab.pin = { ...pin, icon: iconOf(pin.url)?.data ?? null };
     const page = saved.entries[saved.index]?.url;
-    const icon = page && owner.space.store?.getIcon(page);
+    const icon = page && iconOf(page);
     if (icon) tab.#icon = { ...icon, page };
     return tab;
   }
@@ -199,6 +210,15 @@ export class Tab {
   /** Whether the pinned page is there, and not one that the person went on to. */
   get atPin(): boolean {
     return this.pin !== null && isSamePage(this.url, this.pin.url);
+  }
+
+  /** The page that is there, to pin it. */
+  asPin(): TabPin {
+    const { url } = this;
+    if (this.#internal) return { url, title: this.title, icon: null };
+    // Until a page is there, its title is only the name of its host.
+    const isThere = this.#load === 'idle' && !this.#problem;
+    return { url, title: isThere ? this.title : '', icon: this.#iconFor(url) };
   }
 
   get contents(): WebContents | null {
@@ -266,12 +286,25 @@ export class Tab {
       requests: this.#internal ? [] : this.#requests.map(({ shown }) => shown),
       audible: contents?.isCurrentlyAudible() ?? false,
       muted: contents?.isAudioMuted() ?? false,
-      pinned: this.pinned,
+      pin: this.#pinState(),
       atPin: this.atPin,
       remembered: this.owner.space.store?.isBookmarked(url) ?? false,
       notice: this.#internal ? null : this.#notice(url),
       advice: this.owner.advice(this),
       zoom: contents?.getZoomFactor() ?? 1,
+    };
+  }
+
+  #pinState(): PinState | null {
+    const { pin } = this;
+    if (!pin) return null;
+    const internal = parseInternalUrl(pin.url);
+    const title = pin.title || (this.atPin ? this.title : hostOf(pin.url));
+    return {
+      internal,
+      // How much was new when the person pinned it says nothing about now.
+      title: internal ? INTERNAL_TITLES[internal] : withoutUnread(title),
+      icon: pin.icon,
     };
   }
 
@@ -284,8 +317,10 @@ export class Tab {
     if (this.#requests.length > 0 && !this.isInFront) return { kind: 'asks' };
     const at = this.owner.unseenChange(url);
     if (at !== null) return { kind: 'changed', at };
+    // Beside the title of a pinned page, a number from another site would be wrong.
+    const isElsewhere = this.pin !== null && originOf(this.pin.url) !== originOf(url);
     // What a page counted in the last run says nothing about now.
-    const count = this.#saved || this.#problem ? 0 : unreadIn(this.title);
+    const count = this.#saved || this.#problem || isElsewhere ? 0 : unreadIn(this.title);
     return count > 0 ? { kind: 'unread', count } : null;
   }
 
@@ -300,7 +335,8 @@ export class Tab {
 
   /** What to keep for the next run. Null for a tab with nothing in it. */
   save(): SavedTab | null {
-    const { pin } = this;
+    // The icon is in the store already.
+    const pin = this.pin && { url: this.pin.url, title: this.pin.title };
     if (this.#saved) return { ...this.#saved, internal: this.#internal, pin };
     const history = this.contents?.navigationHistory;
     const all = history?.getAllEntries().map(({ url, title }) => ({ url, title })) ?? [];
@@ -364,6 +400,32 @@ export class Tab {
       this.#internalFirst = true;
     }
     this.#wake();
+    this.owner.changed();
+  }
+
+  /** Back to the page that the person pinned. What they saw last is then mostly a step forward. */
+  goToPin(): void {
+    const { pin } = this;
+    if (!pin?.url || this.atPin) return;
+    const internal = parseInternalUrl(pin.url);
+    if (internal) {
+      this.showInternal(internal);
+      return;
+    }
+    const history = this.contents?.navigationHistory;
+    const now = history?.getActiveIndex() ?? -1;
+    const index = history ? indexOfPin(history.getAllEntries(), now, pin) : -1;
+    if (!history || index < 0) {
+      this.#start(pin.url);
+      return;
+    }
+    this.#internal = null;
+    if (index !== now) history.goToIndex(index);
+    else {
+      // It is still there, below a built-in page, or while another one has not come.
+      if (this.#problem?.kind === 'refused') this.#problem = null;
+      this.stop();
+    }
     this.owner.changed();
   }
 
@@ -529,6 +591,9 @@ export class Tab {
       if (contents.isLoadingMainFrame()) return;
       this.#load = 'idle';
       this.#typed = null;
+      if (this.pin && !this.pin.title && this.atPin && this.page?.ok) {
+        this.pin = { ...this.pin, title: contents.getTitle() };
+      }
       // Stopped before anything came, or it was a download: back to where the tab started.
       if (!this.#problem && !contents.getURL() && this.#startedAt && !this.#internal) {
         this.#internal = this.#startedAt;
@@ -685,10 +750,18 @@ export class Tab {
       if (said !== this.#iconsSaid || !isThere() || this.#keepsIcon(page)) return;
     }
     if (!icon || !isThere()) return;
-    this.#icon = { ...icon, page };
+    this.#showIcon(page, icon);
     this.#keepIcon(page, icon);
     // Some pages, such as YouTube's, change their own address meanwhile. It is still their icon.
     if (contents.getURL() !== page) this.#keepIcon(contents.getURL(), icon);
+  }
+
+  #showIcon(page: string, icon: SiteIcon): void {
+    this.#icon = { ...icon, page };
+    // A pin keeps the first one that there is of its site.
+    if (this.pin && !this.pin.icon && originOf(this.pin.url) === originOf(page)) {
+      this.pin = { ...this.pin, icon: icon.data };
+    }
     this.owner.changed();
   }
 
@@ -697,8 +770,7 @@ export class Tab {
     if (isOwnIcon(this.#icon)) return true;
     const last = this.owner.space.store?.getIcon(page);
     if (!isOwnIcon(last)) return false;
-    this.#icon = { ...last, page };
-    this.owner.changed();
+    this.#showIcon(page, last);
     return true;
   }
 

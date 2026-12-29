@@ -99,6 +99,14 @@ export const CONNECTION_NAMES: Readonly<Record<Security, string>> = {
   internal: '',
 };
 
+/** What the pane shows of a pinned tab: always the page that the person pinned, wherever they went on to. */
+export interface PinState {
+  readonly internal: InternalPage | null;
+  readonly title: string;
+  /** A `data:` URL. */
+  readonly icon: string | null;
+}
+
 export interface TabState {
   readonly id: string;
   /** Set while a built-in page shows. The web page behind it, if any, stays. */
@@ -115,8 +123,8 @@ export interface TabState {
   readonly requests: readonly PageRequest[];
   readonly audible: boolean;
   readonly muted: boolean;
-  /** Pinned tabs come before all others. */
-  readonly pinned: boolean;
+  /** Null for a tab that is not pinned. Pinned ones come before all others. */
+  readonly pin: PinState | null;
   /** Whether it shows the page that the person pinned, and not one that they went on to. */
   readonly atPin: boolean;
   /** Whether the person remembered this page, so that it is in their notebook. */

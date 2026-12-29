@@ -32,16 +32,19 @@ Only where a site never had an icon, the middle of the picture that the page giv
 stranger chose that picture, so it is made small in the process of the page and not in main.
 
 **A pin belongs to a page**, and not only to its tab. The person can go on from there, and the tab stays pinned, but the pin in
-the address bar is off (`atPin`). To pin the other page, too, leaves it where it is, and the first page comes back beside it in
-a pinned tab of its own. It loads when the person goes there. At the next start, a pinned tab is at its own page again, and what
-the person saw last is a step forward (`atStart`).
+the address bar is off (`atPin`). In the pane, the tab keeps the title and the icon that the page had when it was pinned
+(`PinState`), whatever loads in it, and a click on it leads back to that page (`goToPin`). At the next start, it is there again,
+too (`atStart`). Both times, what the person saw last is a step forward. The shortcuts for tabs only show the tab, as it is.
+To pin the other page, too, leaves it where it is, and the first page comes back beside it in a pinned tab of its own. It loads
+when the person goes there.
 
 **A tab can have a notice** (`TabNotice`), which is a dot, or a number. The first of these that is true:
 
 1. The page asks something, such as for the camera, and is not in front.
 2. [A check](#versions-of-pages) found something new since the person was last on the page. This is there at the start, too.
 3. The site counts something before its title, as in `(3) Feed`. The number only shows while the pane is a toolbar, for otherwise
-   the title is there. It needs a page that has loaded: what was counted in the last run says nothing about now.
+   the title is there, and beside the title of a pinned tab, which never has it. It needs a page that has loaded: what was
+   counted in the last run says nothing about now.
 
 Built-in pages (`gloren://history` and the like) are drawn by the interface. They are not web pages with extra rights, so no
 page with extra rights exists that a site could try to reach.

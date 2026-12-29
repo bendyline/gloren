@@ -8,8 +8,8 @@ import { whenInText } from './text.ts';
  * Collapsed, they are a toolbar of icons.
  */
 export function TabPane({ host, state }: { host: GlorenHost; state: WindowState }) {
-  const pinned = state.tabs.filter((tab) => tab.pinned);
-  const others = state.tabs.filter((tab) => !tab.pinned);
+  const pinned = state.tabs.filter((tab) => tab.pin);
+  const others = state.tabs.filter((tab) => !tab.pin);
   const shared = { host, activeId: state.activeId };
   return (
     <nav className="gl-pane" aria-label="Tabs">
@@ -126,9 +126,14 @@ function Tab({
     }
     if (event.key === 'Delete') void host.closeTab(tab.id);
   };
-  const loading = tab.load !== 'idle' && !tab.internal;
-  const { notice } = tab;
-  const news = notice && sayNotice(notice);
+  const { notice, pin } = tab;
+  const { title } = pin ?? tab;
+  const news = notice && sayNotice(notice, pin !== null);
+  /** What a click shows is what the tab says. The shortcuts for tabs leave a pinned one where it is. */
+  const onClick = () => {
+    if (pin && !tab.atPin) void host.goToPin(tab.id);
+    else if (!active) void host.activateTab(tab.id);
+  };
   return (
     <div
       ref={self}
@@ -145,18 +150,18 @@ function Tab({
         role="tab"
         aria-selected={active}
         tabIndex={active ? 0 : -1}
-        aria-label={news ? `${tab.title}, ${news}` : undefined}
-        title={news ? `${tab.title}\n${news}` : tab.title}
+        aria-label={news ? `${title}, ${news}` : undefined}
+        title={news ? `${title}\n${news}` : title}
         className="gl-tab-main"
         // On the way down, as in other browsers, and before the page can lose the focus.
         onMouseDown={(event) => event.button === 0 && !active && host.activateTab(tab.id)}
-        onClick={() => !active && host.activateTab(tab.id)}
+        onClick={onClick}
         onAuxClick={(event) => event.button === 1 && host.closeTab(tab.id)}
         onContextMenu={({ clientX, clientY }) => host.showTabMenu(tab.id, clientX, clientY)}
         onKeyDown={onKeyDown}
       >
-        {loading ? <span className="gl-spinner" /> : <TabIcon tab={tab} />}
-        <span className="gl-tab-title">{tab.title}</span>
+        <TabIcon tab={tab} />
+        <span className="gl-tab-title">{title}</span>
         {notice && (
           <span className="gl-tab-notice" aria-hidden="true">
             {notice.kind === 'unread' && (notice.count > 99 ? '99+' : notice.count)}
@@ -167,7 +172,7 @@ function Tab({
         <button
           type="button"
           className="gl-tab-button"
-          aria-label={tab.muted ? `Unmute ${tab.title}` : `Mute ${tab.title}`}
+          aria-label={tab.muted ? `Unmute ${title}` : `Mute ${title}`}
           onClick={() => host.setMuted(tab.id, !tab.muted)}
         >
           <Icon name={tab.muted ? 'muted' : 'sound'} />
@@ -176,7 +181,7 @@ function Tab({
       <button
         type="button"
         className="gl-tab-button"
-        aria-label={`Close ${tab.title}`}
+        aria-label={`Close ${title}`}
         tabIndex={-1}
         onClick={() => host.closeTab(tab.id)}
       >
@@ -186,13 +191,18 @@ function Tab({
   );
 }
 
-/** Null where the title says it already. */
-function sayNotice(notice: TabNotice): string | null {
+/** Null where the title says it already. That of a pinned tab has no number. */
+function sayNotice(notice: TabNotice, isPinned: boolean): string | null {
   if (notice.kind === 'asks') return 'waits for your answer';
-  return notice.kind === 'changed' ? `changed ${whenInText(notice.at)}` : null;
+  if (notice.kind === 'changed') return `changed ${whenInText(notice.at)}`;
+  return isPinned ? `${notice.count} new` : null;
 }
 
+/** Of a pinned tab, it stays the same while pages load or fail. */
 function TabIcon({ tab }: { tab: TabState }) {
+  const { pin } = tab;
+  if (pin) return pin.internal ? <Icon name="dawn" /> : <SiteIcon icon={pin.icon} />;
+  if (tab.load !== 'idle' && !tab.internal) return <span className="gl-spinner" />;
   if (tab.internal) return <Icon name="dawn" />;
   if (tab.problem) return <Icon name="insecure" />;
   return <SiteIcon icon={tab.icon} />;

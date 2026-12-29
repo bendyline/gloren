@@ -178,9 +178,8 @@ test('the pin is off on another page, which can be pinned, too', async () => {
   await expect(unpin()).toHaveAttribute('aria-pressed', 'true');
 
   await page.evaluate(() => location.assign('/next'));
-  await expect(tab('Next')).toBeVisible();
   await expect(pin()).toHaveAttribute('aria-pressed', 'false');
-  expect(await lists()).toEqual([['Next'], others]);
+  expect(await lists()).toEqual([['A'], others]);
   await button('Back').click();
   await expect(unpin()).toBeVisible();
   await button('Forward').click();
@@ -193,8 +192,8 @@ test('the pin is off on another page, which can be pinned, too', async () => {
   expect(await lists()).toEqual([['A'], others]);
   await expect(unpin()).toBeVisible();
   await button('Forward').click();
-  await expect(tab('Next')).toHaveAttribute('aria-selected', 'true');
   await expect(pin()).toBeVisible();
+  await expect.poll(async () => (await gloren.state()).tabs[0]?.load).toBe('idle');
   await pin().click();
   await expect.poll(lists).toEqual([['A', 'Next'], others]);
   await expect(tab('Next')).toHaveAttribute('aria-selected', 'true');
@@ -205,4 +204,80 @@ test('the pin is off on another page, which can be pinned, too', async () => {
 
   await unpin().click();
   await expect.poll(lists).toEqual([['Next'], ['A', ...others]]);
+});
+
+test('a pinned tab always looks like its page, and a click on it leads back there', async () => {
+  const drawn = (color: string) =>
+    `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path fill="${color}" d="M0 0h1v1H0z"/></svg>`)}`;
+  const html = (title: string, icon: string) =>
+    `<title>${title}</title><link rel="icon" href='${icon}'>`;
+  const [red, blue] = [drawn('red'), drawn('blue')];
+  site.set('/lamps', html('(2) Lamps', red));
+  site.set('/moths', html('Moths', blue));
+  const elsewhere = await startSite();
+  elsewhere.set('/inbox', html('(5) Inbox', blue));
+
+  const active = async () => {
+    const { tabs, activeId } = await gloren.state();
+    return tabs.find(({ id }) => id === activeId);
+  };
+  /** The page itself, which has another title and icon than the tab. */
+  const isAt = (title: string, icon: string) =>
+    expect.poll(active).toMatchObject({ title, icon, load: 'idle' });
+  const lamps = (news = '') => tab(`Lamps${news}`);
+  const looksPinned = async (news = '') => {
+    await expect(lamps(news)).toHaveAttribute('aria-selected', 'true');
+    await expect(lamps(news).locator('.gl-tab-title')).toHaveText('Lamps');
+    await expect(lamps(news).locator('img')).toHaveAttribute('src', red);
+  };
+
+  await button('New tab').click();
+  await gloren.go(`${site.host}/lamps`);
+  await isAt('(2) Lamps', red);
+  await button('Pin this page').click();
+  // How much is new changes, and so is not a part of the name.
+  await looksPinned(', 2 new');
+  await expect(lamps(', 2 new').locator('.gl-tab-notice')).toHaveText('2');
+
+  const page = await gloren.page(`${site.url}/lamps`);
+  await page.evaluate(() => location.assign('/moths'));
+  await isAt('Moths', blue);
+  await looksPinned();
+  await lamps().click();
+  await isAt('(2) Lamps', red);
+  // What the person saw last is a step forward.
+  await button('Forward').click();
+  await isAt('Moths', blue);
+
+  // To drag it is not to click it.
+  await lamps().dragTo(tab('Next'));
+  await expect.poll(async () => (await lists())[0]).toEqual(['Lamps', 'Next']);
+  await isAt('Moths', blue);
+
+  // From another tab as well. The keys only go to the tab.
+  await tab('D').click();
+  await expect(tab('D')).toHaveAttribute('aria-selected', 'true');
+  await gloren.press('1', []);
+  await isAt('Moths', blue);
+  await tab('D').click();
+  await expect(tab('D')).toHaveAttribute('aria-selected', 'true');
+  await lamps().click();
+  await isAt('(2) Lamps', red);
+
+  // What another site counts is not from this page, which is not even in the history now.
+  await page.evaluate((url) => location.replace(url), `${elsewhere.url}/inbox`);
+  await isAt('(5) Inbox', blue);
+  await looksPinned();
+  await lamps().focus();
+  await gloren.ui.keyboard.press('Enter');
+  await isAt('(2) Lamps', red);
+  await looksPinned(', 2 new');
+  elsewhere.close();
+
+  // A page that does not come changes nothing, either.
+  await page.evaluate((url) => location.replace(url), `${elsewhere.url}/inbox`);
+  await expect.poll(async () => (await active())?.problem?.kind).toBe('load');
+  await looksPinned();
+  await lamps().click();
+  await isAt('(2) Lamps', red);
 });

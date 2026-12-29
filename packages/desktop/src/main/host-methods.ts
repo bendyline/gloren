@@ -184,6 +184,10 @@ export function registerHostMethods(context: HostContext): void {
       const tab = window.tab(id);
       if (tab) window.setPinned(tab, pinned);
     },
+    goToPin: (window, id) => {
+      const tab = window.tab(id);
+      if (tab) window.goToPin(tab);
+    },
     setMuted: (window, id, muted) => window.tab(id)?.setMuted(muted),
 
     go: (window, text, where) => window.go(text, where),

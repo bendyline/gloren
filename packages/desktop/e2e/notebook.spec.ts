@@ -595,7 +595,7 @@ test('is beside the page, and starts with what is from its site', async () => {
   await button('Pin this page').click();
   const tabs = async () => {
     const { tabs, activeId } = await gloren.state();
-    return tabs.map(({ id, url, pinned }) => [new URL(url).pathname, pinned, id === activeId]);
+    return tabs.map(({ id, url, pin }) => [new URL(url).pathname, pin !== null, id === activeId]);
   };
   await pane.getByRole('button', { name: 'Open the page' }).click();
   await expect.poll(tabs).toEqual([

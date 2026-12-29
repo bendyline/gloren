@@ -107,6 +107,8 @@ export interface GlorenHost {
   /** Pinned tabs stay before the others, wherever the index would put them. */
   moveTab(id: string, index: number): Promise<void>;
   setPinned(id: string, pinned: boolean): Promise<void>;
+  /** Show a pinned tab, at the page that the person pinned. */
+  goToPin(id: string): Promise<void>;
   setMuted(id: string, muted: boolean): Promise<void>;
 
   /** Go where typed text leads, as from the address bar. */
@@ -268,6 +270,7 @@ const METHODS = [
   'activateTab',
   'moveTab',
   'setPinned',
+  'goToPin',
   'setMuted',
   'go',
   'goBack',
