@@ -70,6 +70,9 @@ export async function launch(
   await expect.poll(() => app.windows().some(isInterface)).toBe(true);
   const ui = app.windows().find(isInterface) as Page;
   await ui.getByRole('tab').first().waitFor();
+  // A new window is no larger than the screen, which is small where CI runs. A test counts on the
+  // room of a usual one, for the posts in view or a click beside a dialog.
+  await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(1280, 860));
   /** Type into the address bar and go. */
   const go = async (text: string) => {
     const address = ui.getByRole('combobox', { name: 'Address and search' });

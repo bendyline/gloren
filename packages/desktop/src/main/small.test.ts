@@ -25,6 +25,9 @@ it('lists languages as Chrome does', () => {
   expect(acceptLanguages(['en-US'])).toBe('en-US,en');
   expect(acceptLanguages(['en-US', 'en-GB', 'nl-NL', 'fr'])).toBe('en-US,en-GB,en,nl-NL,nl,fr');
   expect(acceptLanguages([])).toBe('en-US,en');
+  // From `LANG=C.UTF-8`, as on servers.
+  expect(acceptLanguages(['c'])).toBe('en-US,en');
+  expect(acceptLanguages(['posix', 'de-DE', 'c'])).toBe('de-DE,de');
 });
 
 describe('the interface', () => {

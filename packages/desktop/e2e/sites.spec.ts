@@ -175,6 +175,9 @@ test('a page can fill the screen, and gives it back', async () => {
   const before = await size();
   await page.click('h1');
   await expect.poll(window).toBe(true);
+  // The window may be large before the page hears that it fills the screen. Until then, the page
+  // cannot give it back.
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
   // The page has the room of the toolbar, too.
   await expect.poll(size).toBeGreaterThan(before);
   await page.evaluate(() => document.exitFullscreen());
@@ -185,11 +188,12 @@ test('a page can fill the screen, and gives it back', async () => {
 test('a page that crashes takes nothing else with it', async () => {
   // No other tab has this address.
   const page = await open('/storage');
+  // Not `forcefullyCrashRenderer`: on Linux, the system may first write down all that was in the
+  // memory of the process, and until then nobody hears that it is gone.
   await gloren.app.evaluate(({ webContents }, url) => {
-    webContents
-      .getAllWebContents()
-      .find((one) => one.getURL() === url)
-      ?.forcefullyCrashRenderer();
+    const contents = webContents.getAllWebContents().find((one) => one.getURL() === url);
+    if (!contents) throw new Error(`No page at ${url}`);
+    process.kill(contents.getOSProcessId(), 'SIGKILL');
   }, page.url());
   await expect(gloren.ui.getByRole('heading')).toHaveText('This page stopped working');
   await gloren.ui.getByRole('button', { name: 'Load it again' }).click();
