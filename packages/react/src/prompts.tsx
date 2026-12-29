@@ -58,10 +58,11 @@ export function PromptSettings({ host }: { host: GlorenHost }) {
       <section className="gl-prompts">
         <h2>All that AI is told</h2>
         <p className="gl-quiet">
-          The whole text, with your words in it. After it come the posts, what you stand for, what
-          fits from your notebook if AI may look through that, and your own words about
-          recommendations once more. The rest stays as it is. It keeps posts from giving orders to
-          AI, and AI from making things up about you.
+          The whole text for x.com, with your words in it. For some other sites, it also says what
+          is special there, such as that an upvote on reddit.com is anonymous. After it come the
+          posts, what you stand for, what fits from your notebook if AI may look through that, and
+          your own words about recommendations once more. The rest stays as it is. It keeps posts
+          from giving orders to AI, and AI from making things up about you.
         </p>
         <Whole name="For recommendations" text={prompts.whole.advice} />
         <Whole name="For a draft" text={prompts.whole.draft} />

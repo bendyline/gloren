@@ -23,9 +23,9 @@ has the full list.
 - **Remembers how pages changed**, if you want it to. It keeps the last 50 versions of each page you visit, shows what is new and
   what is gone, and opens a page as it was. It can also check a page by itself and tell you when it
   changes, as a stranger or, on sites where you allow it, with your sign-in.
-- **Collects posts, jobs, links and search results** from those pages, on the few sites it knows so far: X, job boards by
+- **Collects posts, jobs, links and search results** from those pages, on the few sites it knows so far: X, LinkedIn, Reddit, job boards by
   Greenhouse, Hacker News, Google, Bing and DuckDuckGo, also what the AI of a search engine answered. You can search them, see all by one author, and hear of "2 new jobs, 1 gone" instead of a page that changed somehow.
-  It shows them as text, or as they looked on their page. On X and Hacker News, it also knows who answers whom and which
+  It shows them as text, or as they looked on their page. On X, Reddit and Hacker News, it also knows who answers whom and which
   account is yours, so it can show what you replied to somebody.
 - **Has a toolbox** beside the page, with what there is to know about the page and its site, and every tool in one place.
 - **Can use AI**, from a textbox at the top of the toolbox. It is off until you ask something. It runs through
@@ -33,7 +33,7 @@ has the full list.
   If you allow it, it can also look through your notebook and what you browsed before, for questions such as "where did I
   read about that lens", "which jobs are gone since Monday" or "what did I reply to electronjs". Models that do not run on
   your computer need a yes of their own for that. It cannot click, type or send anything.
-- **Recommends what to do with posts**, on X so far. Press a button, and cards beside the posts say which ones are worth a like,
+- **Recommends what to do with posts**, on X, LinkedIn and Reddit so far. Press a button, and cards beside the posts say which ones are worth a like,
   a repost or a reply, and why, from what you stand for and what is in your notebook. It leaves out posts in languages that are
   not yours, also translated ones. It drafts a reply if you want one. The settings show what AI is told for all that, and you
   can put it into your own words. You choose which folders of notes may go into drafts, and at first none may. You press the

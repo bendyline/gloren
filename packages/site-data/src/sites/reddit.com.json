@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "site": "reddit.com",
+  "hosts": ["reddit.com", "new.reddit.com", "sh.reddit.com"],
+  "account": {
+    "name": {
+      "at": "shreddit-app > after-login-toast-dispatcher[username]",
+      "attribute": "username"
+    }
+  },
+  "people": { "page": "https://www.reddit.com/user/:name/" },
+  "actions": {
+    "like": { "name": "Upvote", "done": "Upvoted", "icon": "arrow" },
+    "customs": "A like is an upvote here. It is anonymous: it helps others to find a good post or comment, and tells nobody who gave it. So only what they write builds their standing. Each community, such as r/lamps, has rules and a tone of its own. People look for help, experience and exact details there, and dislike advertising, links to one's own work, and replies that only agree. A post of their own goes to one community, and begins with a title."
+  },
+  "entries": {
+    "examples": [],
+    "finds": [
+      {
+        "kind": "post",
+        "pages": ["/r/*/comments/**", "/user/*/comments/**", "/comments/**"],
+        "list": "part",
+        "item": "shreddit-post:not([view-context='AggregateFeed']), shreddit-comment-tree shreddit-comment",
+        "id": [{ "attribute": "thingid" }, { "attribute": "id" }],
+        "fields": {
+          "url": {
+            "attribute": "permalink",
+            "starts": "/",
+            "prepend": "https://www.reddit.com/"
+          },
+          "author": { "attribute": "author" },
+          "title": { "attribute": "post-title" },
+          "text": ["[slot='text-body']", "[slot='comment']"],
+          "group": { "attribute": "subreddit-prefixed-name" },
+          "at": [{ "attribute": "created-timestamp" }, { "attribute": "created" }],
+          "replies": { "attribute": "comment-count" },
+          "likes": { "attribute": "score" }
+        },
+        "answers": {
+          "depth": { "attribute": "depth" },
+          "page": {
+            "id": {
+              "at": "shreddit-post:not([view-context='AggregateFeed'])",
+              "attribute": "id"
+            }
+          }
+        },
+        "marks": {
+          "liked": [
+            { "shadow": "button[upvote][aria-pressed='true']" },
+            "shreddit-comment-action-row[vote-state='UP']"
+          ]
+        },
+        "pictures": "[slot='post-media-container'] img:is([src*='//i.redd.it/'], [src*='//preview.redd.it/']):not(.post-background-image-filter)"
+      },
+      {
+        "kind": "post",
+        "list": "part",
+        "item": "shreddit-post:not([promoted], [is-promoted])",
+        "id": { "attribute": "id" },
+        "fields": {
+          "url": {
+            "attribute": "permalink",
+            "starts": "/",
+            "prepend": "https://www.reddit.com/"
+          },
+          "author": { "attribute": "author" },
+          "title": { "attribute": "post-title" },
+          "text": "[slot='text-body']",
+          "group": { "attribute": "subreddit-prefixed-name" },
+          "at": { "attribute": "created-timestamp" },
+          "replies": { "attribute": "comment-count" },
+          "likes": { "attribute": "score" }
+        },
+        "marks": { "liked": { "shadow": "button[upvote][aria-pressed='true']" } },
+        "pictures": "[slot='post-media-container'] img:is([src*='//i.redd.it/'], [src*='//preview.redd.it/']):not(.post-background-image-filter)"
+      }
+    ]
+  }
+}

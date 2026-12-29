@@ -28,10 +28,10 @@ Chrome is not realistic.
 **Remembering pages.** Gloren keeps [versions of pages](architecture.md#versions-of-pages) and can check pages by itself. Next, in
 order:
 
-- **Rules that stay right.** Gloren knows the [posts, jobs, links and search results](architecture.md#entries) of six sites. Sites
+- **Rules that stay right.** Gloren knows the [posts, jobs, links and search results](architecture.md#entries) of eight sites. Sites
   change, so this needs a run of `pnpm rules` every day that says which rule broke, and saved pages to test a new one against. It
-  cannot see Google, which sends strangers away. The rules for Google, and for what the AI of Bing says, come from what others
-  wrote about these pages, and still have to be tried on them.
+  cannot see Google and Reddit, which send strangers away, or LinkedIn as its members see it. The rules for these, and for what the AI
+  of Bing says, come from what others wrote about these pages, and still have to be tried on them.
 - **Site data that arrives without a new Gloren.** `packages/site-data` becomes a release of its own, and Gloren downloads it. It
   has to be signed, and always the whole set: asking for the data of one site would tell which sites somebody visits. A set
   that finds less than the one before should not replace it.
@@ -64,10 +64,11 @@ Next, in order:
 - **More kinds of files in added folders**, such as Word and HTML. Gloren would read them, and not write in them.
 - **An editor** that shows headings and lists while one writes. squisq's needs rights that the interface does not have.
 
-**Helping with a site.** On X, Gloren [recommends](architecture.md#recommendations) which posts to like, repost or answer, drafts
-replies, and leaves the pressing to the person. Next, in order:
+**Helping with a site.** On X, LinkedIn and Reddit, Gloren [recommends](architecture.md#recommendations) which posts to like, repost or
+answer, drafts replies, and leaves the pressing to the person. Next, in order:
 
-- **More sites.** LinkedIn, Threads, Bluesky, Hacker News. Each needs rules that find its posts, and the address of its form for a
+- **More of LinkedIn and Reddit.** The comments below a post on LinkedIn, what somebody quotes there, and Reddit in its old design.
+- **More sites.** Threads, Bluesky, Hacker News. Each needs rules that find its posts, and the address of its form for a
   reply. Where a site has no such address, the person copies the draft.
 - **Learning from what the person does.** What they dismiss, and which drafts they change, says more than a text in the settings.
 - **What they browsed as context.** Now it is only the notebook and their own posts. A page they read last week could be the reason

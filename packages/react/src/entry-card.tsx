@@ -90,7 +90,7 @@ export function EntryCard({
   const words = entryWords(entry);
   const from = url && (kind === 'link' || kind === 'result') ? hostOf(url) : null;
   const about = {
-    post: [field('name')],
+    post: [field('name'), field('group')],
     job: [field('place'), field('team'), field('company')],
     link: [from],
     result: [from, field('name')],

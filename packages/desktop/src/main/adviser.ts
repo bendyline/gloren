@@ -20,6 +20,7 @@ import {
   type SiteActions,
   composerAt,
   originOf,
+  postWords,
 } from '@bendyline/gloren';
 import { type WebContents, app, clipboard } from 'electron';
 import {
@@ -284,12 +285,12 @@ export class Adviser {
     };
   }
 
-  #cards(advice: TabAdvice, { actions }: Place): LayerCard[] {
-    const { longest } = actions;
+  #cards(advice: TabAdvice, { actions, rule }: Place): LayerCard[] {
+    const { longest, like } = actions;
     const { site } = advice;
     const base = {
       ...{ site, acts: [], note: null, noteInDrafts: false, author: null, url: null, gone: false },
-      ...{ draft: null, sends: null, longest },
+      ...{ draft: null, sends: null, longest, like },
     };
     const cards: LayerCard[] = [];
     const [waiting] = advice.waiting;
@@ -301,7 +302,7 @@ export class Adviser {
           ...base,
           id: 'ask',
           kind: 'ask',
-          author: nameIn(waiting.entry),
+          author: nameIn(waiting.entry, rule),
           reason: waiting.reason,
         },
       });
@@ -323,7 +324,7 @@ export class Adviser {
         id,
         site,
         kind: 'post',
-        author: nameIn(entry),
+        author: nameIn(entry, rule),
         url: entry.fields.url ? String(entry.fields.url) : null,
         gone: search === 'failed',
         acts: acts.map((act) => ({ act, done: done.has(act) })),
@@ -333,6 +334,7 @@ export class Adviser {
         draft,
         sends: acts.includes('reply') ? reply : null,
         longest,
+        like,
       };
       cards.push({ unfolded, card });
     }
@@ -738,10 +740,15 @@ export class Adviser {
   }
 
   /** What there is about the person and these posts, as far as this model may know it. */
-  async #lookUp({ rule }: Place, model: AiModelInfo, posts: readonly Entry[], me: string | null) {
+  async #lookUp(
+    { rule, actions }: Place,
+    model: AiModelInfo,
+    posts: readonly Entry[],
+    me: string | null,
+  ) {
     const { store, gate, notebook, archive } = this.#options;
     const { adviceGoal: goal, adviceFocus: focus, advicePrompts: prompts } = store.getSettings();
-    const said = { site: rule.site, me, goal, focus, prompts };
+    const said = { site: rule.site, me, goal, focus, prompts, customs: actions.customs };
     const person: AboutPerson = { ...said, tags: [], ownPosts: [] };
     if (!gate.mayKnow(model)) return { person, known: null };
     const related = await notebook
@@ -749,7 +756,7 @@ export class Adviser {
         posts.map(({ id, fields }) => ({
           note: entryNoteId(rule.site, rule.kind, id),
           person: fields.author ? personNoteId(rule.site, String(fields.author)) : null,
-          text: String(fields.text ?? ''),
+          text: postWords(fields) ?? '',
         })),
       )
       // The posts are still there, while the drive of the notebook may not be.
@@ -1105,8 +1112,11 @@ const EVERYTHING = {
   skip: 0,
 } as const;
 
-const nameIn = ({ fields: { author, name } }: Entry): string | null =>
-  author ? `@${author}` : name ? String(name) : null;
+/** As people on the site call them. */
+function nameIn({ fields }: Entry, { byName }: Pick<EntryRule, 'byName'>): string | null {
+  const [author, name] = [fields.author && `@${fields.author}`, fields.name && `${fields.name}`];
+  return (byName ? name || author : author || name) || null;
+}
 
 const isLost = ({ search }: PostCard): boolean => search === 'failed';
 
@@ -1161,7 +1171,7 @@ const usedIn = (draft: AdviceDraft | null): readonly AdviceNote[] =>
 
 /** What a post is about, also in the one that it answers or quotes. */
 const saidIn = ({ fields, answers }: NearbyPost): string =>
-  [fields.text, fields.quoted, answers?.words].filter(Boolean).join('\n');
+  [postWords(fields), fields.quoted, answers?.words].filter(Boolean).join('\n');
 
 /** How many characters of posts and notes a model has room for. */
 function roomOf({ launchContextWindow, contextWindow }: AiModelInfo): number {

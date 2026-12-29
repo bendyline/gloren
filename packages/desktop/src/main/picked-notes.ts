@@ -16,7 +16,9 @@ const PICTURES_MS = 20_000;
 const wordOf = (value: string | number | undefined): string | null =>
   typeof value === 'string' && value ? value : null;
 
-/** A post has no title, so its first words are one. */
+const plain = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** Most posts have no title, so their first words are one. */
 export function titleOf({ id, fields }: PickedEntry): string {
   const said =
     wordOf(fields.title) ??
@@ -24,7 +26,7 @@ export function titleOf({ id, fields }: PickedEntry): string {
       ?.split('\n')
       .find((line) => line.trim());
   if (!said) return `${wordOf(fields.name) ?? wordOf(fields.author) ?? 'Somebody'}, ${id}`;
-  const line = said.replace(/\s+/g, ' ').trim();
+  const line = plain(said);
   if (line.length <= LONGEST_TITLE) return line;
   const start = line.slice(0, LONGEST_TITLE);
   const end = start.lastIndexOf(' ');
@@ -75,7 +77,10 @@ export async function keepEntry(
   loaded: readonly LoadedPicture[],
 ): Promise<void> {
   const { fields, pictures, face } = entry;
-  const text = wordOf(fields.text) ?? '';
+  const title = wordOf(fields.title);
+  // The note has the title already, if that is not too long for one.
+  const isCut = title !== null && plain(title).length > LONGEST_TITLE;
+  const text = [isCut && title, wordOf(fields.text)].filter(Boolean).join('\n\n');
   await notebook.keep(note, { kind: 'post', text, pictures }, loaded);
   const about = personNote(entry, rule);
   if (!about) return;

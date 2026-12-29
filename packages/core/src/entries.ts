@@ -33,7 +33,11 @@ export const ENTRY_KINDS = {
       /** Whom it answers, as in `author`, and what the site knows by this name: a post or a link. */
       to: 'label',
       parent: 'label',
+      /** Only where a post has one apart from its text, and may have nothing else, as on Reddit. */
+      title: 'text',
       text: 'text',
+      /** The community that it was posted to, as people there write it, such as `r/lamps`. */
+      group: 'label',
       /** What the site takes the text for, and from what it translated that, if it did. */
       language: 'language',
       translated: 'language',
@@ -160,10 +164,15 @@ export interface FieldChange {
   readonly now: string | number;
 }
 
-/** What it says in the first place, for people: the text of a post or an answer, or a title. */
+/** All that a post says itself, with its title if it has one. Null when that is nothing. */
+export const postWords = ({ title, text }: EntryFields): string | null =>
+  [title, text].filter((words) => words !== undefined).join('\n') || null;
+
+/** What it says in the first place, for people: the words of a post or an answer, or a title. */
 export function entryWords({ kind, fields }: Pick<KeptEntry, 'kind' | 'fields'>): string {
-  const words = kind === 'post' || kind === 'answer' ? fields.text : fields.title;
-  return words === undefined ? '(no text)' : String(words);
+  const words =
+    kind === 'post' ? postWords(fields) : kind === 'answer' ? fields.text : fields.title;
+  return String(words ?? '(no text)');
 }
 
 /** What to look for among the kept entries. */

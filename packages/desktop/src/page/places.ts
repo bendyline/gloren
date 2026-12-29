@@ -1,6 +1,6 @@
 import type { EntryRule, Mark, Place } from '@bendyline/gloren';
 import { isShown } from './dom.ts';
-import { type EntriesRead, itemsOf, readEntries, readPlace } from './entries.ts';
+import { type EntriesRead, all, itemsOf, readEntries, readPlace } from './entries.ts';
 import { marksOn } from './marks.ts';
 
 /** While something moves, every frame counts. Afterwards, a look now and then is enough. */
@@ -44,20 +44,32 @@ export function readNearby(rule: EntryRule, beyond: number, account: readonly Pl
   const items = itemsOf(rule);
   remember(items);
   for (const [id, item] of items) {
-    if (!near.has(id) && isInView(item, beyond)) near.set(id, { id, marks: marksOn(rule, item) });
+    if (near.has(id) || !isInView(item, rule.item, beyond)) continue;
+    near.set(id, { id, marks: marksOn(rule, item) });
   }
   return { entries: readEntries(rule), near: [...near.values()], account: readPlace(account) };
 }
 
 /** The posts that the person can read now. */
 export const postsInView = (rule: EntryRule): string[] => [
-  ...new Set(itemsOf(rule).flatMap(([id, item]) => (isInView(item, 0) ? [id] : []))),
+  ...new Set(itemsOf(rule).flatMap(([id, item]) => (isInView(item, rule.item, 0) ? [id] : []))),
 ];
 
-/** Whether enough of it to read is there, and nothing over it. */
-function isInView(item: Element, beyond: number): boolean {
-  if (!isShown(item)) return false;
+/**
+ * Where an entry is, without those that are in it, such as the answers to a comment. They have places
+ * of their own, and with all of them it could be longer than the window.
+ */
+function boxOf(item: Element, items: string): DOMRect {
   const box = item.getBoundingClientRect();
+  const inner = all(item, items).find(isShown)?.getBoundingClientRect();
+  if (!inner || inner.top <= box.top) return box;
+  return new DOMRect(box.x, box.y, box.width, Math.min(box.height, inner.top - box.top));
+}
+
+/** Whether enough of it to read is there, and nothing over it. */
+function isInView(item: Element, items: string, beyond: number): boolean {
+  if (!isShown(item)) return false;
+  const box = boxOf(item, items);
   const seen = Math.min(box.bottom, innerHeight * (1 + beyond)) - Math.max(box.top, 0);
   return seen >= Math.min(box.height, innerHeight) / 2 && isOnTop(item, box);
 }
@@ -212,7 +224,7 @@ function placesOf(following: Following, now: number): PlaceRead[] {
     }
   }
   return [...items].flatMap(([id, item]) => {
-    const box = item.getBoundingClientRect();
+    const box = boxOf(item, rule.item);
     if (box.width === 0 || box.height === 0 || !isOnTop(item, box)) return [];
     return [{ id, ...placeOf(box), marks: marksOn(rule, item) }];
   });
@@ -295,7 +307,7 @@ export async function showPost(rule: EntryRule, id: string, longest: number): Pr
     const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // What is drawn on the way can move it again.
     for (let round = 0; round < 5 && item && !isOver(); round += 1) {
-      const off = awayBy(item);
+      const off = awayBy(boxOf(item, rule.item));
       if (Math.abs(off) < 2) break;
       const scroller = scrollerOf(item);
       const from = scroller.scrollTop;
@@ -319,8 +331,7 @@ export async function showPost(rule: EntryRule, id: string, longest: number): Pr
 const pause = () => new Promise((done) => setTimeout(done, 40));
 
 /** How far a post is from where one can read it well, below what a site keeps at its top. */
-function awayBy(item: Element): number {
-  const { top, bottom, height } = item.getBoundingClientRect();
+function awayBy({ top, bottom, height }: DOMRect): number {
   if (top >= innerHeight * 0.1 && bottom <= innerHeight) return 0;
   return top - Math.max(innerHeight * 0.15, (innerHeight - height) / 2);
 }

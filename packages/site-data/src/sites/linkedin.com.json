@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "site": "linkedin.com",
+  "account": {
+    "name": {
+      "at": ":is([data-view-name='identity-module'], .feed-identity-module) a[href*='/in/']:not([href$='/in/me'], [href$='/in/me/'])",
+      "attribute": "href",
+      "path": "/in/:name"
+    }
+  },
+  "people": { "page": "https://www.linkedin.com/in/:name", "byName": true },
+  "actions": {
+    "customs": "People are here under their real names, among colleagues and customers, and others see what they like and what they comment. A comment with something from their own work counts for more than praise. Many posts are advertising, news of a new job, or general advice with nothing concrete in it. Those do not fit, unless they are by somebody the person looks out for."
+  },
+  "entries": {
+    "examples": [{ "url": "https://www.linkedin.com/company/microsoft", "least": 5 }],
+    "finds": [
+      {
+        "kind": "post",
+        "pages": [
+          "/feed/**",
+          "/posts/**",
+          "/in/**",
+          "/company/**",
+          "/school/**",
+          "/showcase/**",
+          "/groups/**",
+          "/search/results/**"
+        ],
+        "list": "part",
+        "item": "div[componentkey^='expanded']:is([componentkey*='FeedType_'], :has(> [componentkey^='update-card-focus'])), [componentkey^='update-card-focus']:not([componentkey^='expanded'] *), [data-urn^='urn:li:activity:']:not([data-urn^='urn:li:activity:'] *), article[data-activity-urn^='urn:li:activity:']",
+        "id": [
+          { "attribute": "data-urn" },
+          { "attribute": "data-activity-urn" },
+          {
+            "at": "[id*='-replaceableCommentTools']:not([id^='replaceableComment_'] *)",
+            "attribute": "id",
+            "until": "-replaceableCommentTools",
+            "protobuf": "1.1",
+            "prepend": "urn:li:activity:"
+          },
+          {
+            "at": "[id*='-replaceableCommentTools']:not([id^='replaceableComment_'] *)",
+            "attribute": "id",
+            "until": "-replaceableCommentTools",
+            "protobuf": "2.1",
+            "prepend": "urn:li:ugcPost:"
+          },
+          {
+            "at": "[componentkey*='-replaceableCommentTools']:not([id^='replaceableComment_'] *)",
+            "attribute": "componentkey",
+            "until": "-replaceableCommentTools",
+            "protobuf": "1.1",
+            "prepend": "urn:li:activity:"
+          },
+          {
+            "at": "[componentkey*='-replaceableCommentTools']:not([id^='replaceableComment_'] *)",
+            "attribute": "componentkey",
+            "until": "-replaceableCommentTools",
+            "protobuf": "2.1",
+            "prepend": "urn:li:ugcPost:"
+          }
+        ],
+        "fields": {
+          "url": { "from": "id", "prepend": "https://www.linkedin.com/feed/update/" },
+          "author": {
+            "at": "a[href*='/in/']:not([id^='replaceableComment_'] *, .comments-comment-entity *, .comments-comment-item *)",
+            "says": "name",
+            "attribute": "href",
+            "path": "/in/:name"
+          },
+          "name": [
+            {
+              "at": "button[aria-label^='Open control menu for post by ']:not([id^='replaceableComment_'] *)",
+              "attribute": "aria-label",
+              "starts": "Open control menu for post by "
+            },
+            ".update-components-actor__title span[aria-hidden='true']",
+            "a[data-tracking-control-name$='feed-actor-name']"
+          ],
+          "text": [
+            {
+              "at": "[data-testid='expandable-text-box']:not([id^='replaceableComment_'] *)",
+              "without": "[data-testid='expandable-text-button']"
+            },
+            ".update-components-text:not(.comments-comment-entity *, .comments-comment-item *)",
+            "[data-test-id='main-feed-activity-card__commentary']"
+          ],
+          "at": [
+            { "from": "id", "starts": "urn:li:activity:", "snowflake": 0 },
+            { "from": "id", "starts": "urn:li:ugcPost:", "snowflake": 0 }
+          ],
+          "likes": [
+            "button[aria-label^='Reaction button state:']:not([id^='replaceableComment_'] *)",
+            {
+              "at": "[data-test-id='social-actions__reactions']",
+              "attribute": "aria-label"
+            }
+          ],
+          "replies": [
+            ":is(button, a)[aria-label='Comment']:not([id^='replaceableComment_'] *)",
+            {
+              "at": "[data-test-id='social-actions__comments']",
+              "attribute": "data-num-comments"
+            }
+          ],
+          "reposts": ":is(button, a)[aria-label='Repost']:not([id^='replaceableComment_'] *)"
+        },
+        "marks": {
+          "liked": [
+            "button[aria-label^='Reaction button state:']:not([aria-label$='no reaction'], [id^='replaceableComment_'] *)",
+            "button.react-button__trigger[aria-pressed='true']:not(.comments-comment-entity *, .comments-comment-item *)"
+          ]
+        },
+        "pictures": "img[src*='//media.licdn.com/dms/image/']:not([src*='/profile-'], [src*='company-logo'], [id^='replaceableComment_'] *, .comments-comment-entity *, .comments-comment-item *)"
+      }
+    ]
+  }
+}

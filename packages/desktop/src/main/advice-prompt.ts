@@ -17,6 +17,7 @@ import {
   lineOf,
   marked,
   minuteInText,
+  postWords,
 } from '@bendyline/gloren';
 import { z } from 'zod';
 import type { RelatedNotes } from './notebook-index.ts';
@@ -54,6 +55,8 @@ export interface AboutPerson {
   readonly ownPosts: readonly EntryFields[];
   /** The parts of the prompts that they put into their own words. */
   readonly prompts: Settings['advicePrompts'];
+  /** What is special about the site, from its data. */
+  readonly customs: string | null;
 }
 
 export interface PostForAdvice {
@@ -109,6 +112,9 @@ const PARTS: Readonly<Record<PromptPart, string>> = {
 const SAVE =
   'Keep it for them for later, because it is useful to find again, or by somebody they look out for.';
 
+const customsText = ({ site, customs }: Pick<AboutPerson, 'site' | 'customs'>): string =>
+  customs ? `What is special about ${site}: ${customs}` : '';
+
 const partOf = (part: PromptPart, { prompts }: Pick<AboutPerson, 'prompts'>): string =>
   prompts[part] ?? PARTS[part];
 
@@ -146,7 +152,7 @@ const line = (text: string, longest: number): string =>
 function aboutText({ focus, tags, ownPosts }: AboutPerson): string {
   const wrote = ownPosts
     .slice(0, 3)
-    .map(({ text }) => `- ${line(String(text ?? ''), LONGEST_OWN_POST)}`);
+    .map((fields) => `- ${line(postWords(fields) ?? '', LONGEST_OWN_POST)}`);
   return [
     focus.trim() &&
       `What they stand for, and what to look out for, in their own words:\n${marked('own_words', focus.trim())}`,
@@ -242,7 +248,7 @@ const ownWishes = (person: AboutPerson, wishes: readonly Wish[]): string => {
 
 /** All that a model is told about its task. The posts, and what there is about the person, come after it. */
 const adviceRules = (
-  person: Pick<AboutPerson, 'site' | 'goal' | 'prompts'>,
+  person: Pick<AboutPerson, 'site' | 'goal' | 'prompts' | 'customs'>,
   {
     wishes,
     known,
@@ -255,6 +261,7 @@ const adviceRules = (
     `What you can recommend for a post, one or more of:\n${wishes
       .map((wish) => `- ${wish}: ${wish === 'save' ? SAVE : partOf(wish, person)}`)
       .join('\n')}`,
+    customsText(person),
     rulesFor(known, hasOwnWishes(person)),
     idea
       ? `"idea": if the posts and what you know of the person together suggest something they could write a post about themselves, say it in one sentence to them. Else leave it empty.`
@@ -266,7 +273,7 @@ const adviceRules = (
 
 /** The same for a draft. */
 function draftRules(
-  person: Pick<AboutPerson, 'site' | 'prompts'>,
+  person: Pick<AboutPerson, 'site' | 'prompts' | 'customs'>,
   { kind, longest }: { readonly kind: DraftFor['kind']; readonly longest: number | null },
 ): string {
   // Some models count badly, so they aim lower.
@@ -274,9 +281,12 @@ function draftRules(
   return [
     `You write a draft of ${kind === 'reply' ? 'a reply to a post' : 'a post'} for a person on ${person.site}. They change it and send it themselves. ${length}`,
     partOf('draft', person),
+    customsText(person),
     DRAFT_RULES,
     'Answer with JSON only: the draft in "draft".',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /** What the person can read in the settings, and change in part. The site is only an example there. */
@@ -285,7 +295,7 @@ export function promptsFor({
   adviceSaves,
   advicePrompts: prompts,
 }: Pick<Settings, 'adviceGoal' | 'adviceSaves' | 'advicePrompts'>): AdvicePrompts {
-  const person = { site: 'x.com', goal, prompts };
+  const person = { site: 'x.com', goal, prompts, customs: null };
   const wishes: Wish[] = [...ADVICE_ACTS, ...(adviceSaves === false ? [] : (['save'] as const))];
   return {
     parts: PARTS,
@@ -340,7 +350,8 @@ export function askForAdvice(
 ): Ask & { readonly count: number } {
   const about = [placeText(person, now), aboutText(person)].filter(Boolean).join('\n\n');
   const own = ownWishes(person, ADVICE_ACTS);
-  let left = room - about.length - own.length - extraOf(person, [person.goal, ...ADVICE_ACTS]);
+  let left = room - about.length - own.length - customsText(person).length;
+  left -= extraOf(person, [person.goal, ...ADVICE_ACTS]);
   let notes = 0;
   const blocks: string[] = [];
   for (const [index, post] of posts.slice(0, MOST_POSTS).entries()) {

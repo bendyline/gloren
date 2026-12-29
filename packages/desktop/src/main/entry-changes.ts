@@ -4,6 +4,7 @@ import {
   fieldType,
   isEntryKind,
   originOf,
+  postWords,
 } from '@bendyline/gloren';
 import { z } from 'zod';
 import type { Entry, EntryList, FoundEntries } from './entry-rules.ts';
@@ -101,7 +102,7 @@ export function entryLine(kind: EntryKind, { id, fields }: Entry, address: strin
   };
   switch (kind) {
     case 'post': {
-      const text = short(fields.text) || '(no text)';
+      const text = short(postWords(fields) ?? '(no text)');
       const to = fields.to ? ` to @${short(fields.to)}` : '';
       return `${linked(fields.author ? `@${short(fields.author)}` : id)}${to}: ${text}`;
     }

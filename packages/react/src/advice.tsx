@@ -10,6 +10,7 @@ import {
   type SetAside,
   type Settings,
   type TabState,
+  postWords,
 } from '@bendyline/gloren';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon, type IconName } from './icons.tsx';
@@ -24,13 +25,20 @@ const ACTS: Readonly<Record<AdviceAct, { readonly name: string; readonly done: s
   reply: { name: 'Reply', done: 'Replied' },
 };
 
-export const adviceIcon = (card: AdviceCard): IconName =>
-  card.kind === 'post' ? (card.acts[0]?.act ?? 'dawn') : card.kind === 'own' ? 'pen' : 'dawn';
+/** What to do, as the site calls it. */
+const actOf = ({ like }: AdviceCard, act: AdviceAct) =>
+  act === 'like' && like ? like : { ...ACTS[act], icon: act };
+
+export function adviceIcon(card: AdviceCard): IconName {
+  if (card.kind === 'own') return 'pen';
+  const [first] = card.acts;
+  return first ? actOf(card, first.act).icon : 'dawn';
+}
 
 export function adviceName(card: AdviceCard): string {
   if (card.kind === 'own') return 'An idea for a post';
   if (card.kind === 'ask') return 'May AI set posts aside?';
-  return card.acts.map(({ act }) => ACTS[act].name).join(', ');
+  return card.acts.map(({ act }) => actOf(card, act).name).join(', ');
 }
 
 /** What to do. What the person did already has a check mark. */
@@ -43,12 +51,15 @@ export function AdviceHeading({ card }: { card: AdviceCard }) {
       </strong>
     );
   }
-  return card.acts.map(({ act, done }) => (
-    <strong key={act} data-done={done || undefined}>
-      <Icon name={done ? 'check' : act} />
-      {done ? ACTS[act].done : ACTS[act].name}
-    </strong>
-  ));
+  return card.acts.map(({ act, done }) => {
+    const { icon, ...says } = actOf(card, act);
+    return (
+      <strong key={act} data-done={done || undefined}>
+        <Icon name={done ? 'check' : icon} />
+        {done ? says.done : says.name}
+      </strong>
+    );
+  });
 }
 
 /** Why, and the next step that is Gloren's to help with. The same beside a post and in the toolbox. */
@@ -441,9 +452,10 @@ export function AdviceSettings({ host }: { host: GlorenHost }) {
     <section className="gl-advice-settings">
       <h2>Recommendations</h2>
       <p className="gl-quiet">
-        On sites whose posts Gloren can read, such as x.com, AI can say which ones to like, to
-        repost or to answer, and why. You press the buttons of the site, and you send each reply. A
-        draft may use what you write here, and a note of yours only if you choose that.
+        On sites whose posts Gloren can read, such as x.com, linkedin.com and reddit.com, AI can say
+        which ones to like, to repost or to answer, and why. You press the buttons of the site, and
+        you send each reply. A draft may use what you write here, and a note of yours only if you
+        choose that.
       </p>
       <Goal host={host} />
       <Focus key={settings.adviceFocus} host={host} focus={settings.adviceFocus} />
@@ -540,7 +552,7 @@ export function SetAsideList({ host }: { host: GlorenHost }) {
                 url={String(post.fields.url ?? post.page)}
                 className="gl-entry-words"
               >
-                {String(post.fields.text ?? post.fields.title ?? post.page)}
+                {postWords(post.fields) ?? post.page}
               </PageLink>
               <p>{post.reason}</p>
               <p className="gl-entry-about">

@@ -110,12 +110,12 @@ function report({ url, least, answers = 0 }, { rule, found, picked, links }) {
   };
   addFields(rule, kept, entries.length);
   // The page itself should lead to the same profiles as the site's data does.
+  // Some sites add to each link where somebody followed it, as in `?trk=feed`.
+  const leads = new Set(links.flatMap((href) => [href, href.split('?', 1)[0]]));
   const authors = rule.profile ? kept.flatMap(({ fields }) => fields.author ?? []) : [];
   const people = {
     ...(authors.length > 0 && {
-      profile: authors
-        .map((name) => profileAt(rule.profile, name))
-        .filter((at) => links.includes(at)),
+      profile: authors.map((name) => profileAt(rule.profile, name)).filter((at) => leads.has(at)),
     }),
     ...(rule.face && { face: picked.flatMap((one) => pickedEntry(one, rule)?.face?.url ?? []) }),
   };

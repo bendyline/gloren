@@ -12,6 +12,7 @@ import {
   fieldType,
   isEntryKind,
   isWebUrl,
+  postWords,
   ruleForKind,
   saysSomething,
 } from '@bendyline/gloren';
@@ -134,8 +135,8 @@ function hashOf(rule: EntryRule): string {
   const known = hashes.get(rule);
   if (known) return known;
   // What only goes into the notebook is not a part of what is found, and what is beside it not compared.
-  const { marks: _marks, pictures: _pictures, face: _face, profile: _profile, ...found } = rule;
-  const { beside: _beside, ...finds } = found;
+  const { marks: _marks, pictures: _pictures, face: _face, ...found } = rule;
+  const { profile: _profile, byName: _byName, beside: _beside, ...finds } = found;
   const hash = createHash('sha256').update(JSON.stringify(finds)).digest('hex').slice(0, 12);
   hashes.set(rule, hash);
   return hash;
@@ -263,11 +264,12 @@ export function foundNearby(
   const answersOf = ({ fields }: Entry): Answered | null => {
     const above = known.get(String(fields.parent ?? ''))?.fields;
     const author = fields.to ?? above?.author;
-    if (author === undefined && above?.text === undefined) return null;
+    const words = above ? postWords(above) : null;
+    if (author === undefined && words === null) return null;
     return {
       author: author === undefined ? null : String(author),
       own: me !== null && String(author ?? '').toLowerCase() === me.toLowerCase(),
-      words: above?.text === undefined ? null : String(above.text),
+      words,
     };
   };
   return {

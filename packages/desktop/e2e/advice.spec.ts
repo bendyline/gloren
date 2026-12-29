@@ -294,6 +294,10 @@ test('opens the form of the site with a draft, which is in no history', async ()
   await expect(own.getByRole('textbox', { name: 'Draft of your post' })).toBeVisible();
 });
 
+/** All of it can be read, in the toolbox and in a card on the page. */
+const LONG_TITLE = 'Lens care, and all else that I learned in the years I kept the lamp burning';
+const isTooWide = (element: Element) => element.scrollWidth > element.clientWidth;
+
 test('knows the notebook only after a yes, and leads to the note', async () => {
   await start();
   site.set('/home', timeline(...SIX));
@@ -301,7 +305,7 @@ test('knows the notebook only after a yes, and leads to the note', async () => {
   const id = await call<string>('addNote', null);
   const { version } = await call<{ version: string }>('getNote', id);
   const ownText = 'I cleaned the Fresnel lens with vinegar';
-  await call('changeNote', id, version, { title: 'Lens care', ownText });
+  await call('changeNote', id, version, { title: LONG_TITLE, ownText });
   await answer([{ ...TWO[0], note: 1 }], { draft: 'With care.' });
   await button().click();
   await expect.poll(async () => (await advice()).cards.length).toBe(1);
@@ -313,7 +317,10 @@ test('knows the notebook only after a yes, and leads to the note', async () => {
   await toolbox.getByRole('button', { name: 'Allow that…' }).click();
   await expect.poll(async () => (await advice()).knows).toBe(true);
   await toolbox.getByRole('button', { name: 'Read the posts in view' }).click();
-  await expect.poll(async () => (await advice()).cards[0]?.note?.title).toBe('Lens care');
+  await expect.poll(async () => (await advice()).cards[0]?.note?.title).toBe(LONG_TITLE);
+  const fromNote = toolbox.getByRole('button', { name: `From your note “${LONG_TITLE}”` });
+  await expect(fromNote).toBeVisible();
+  expect(await toolbox.locator('.gl-tools').evaluate(isTooWide)).toBe(false);
   expect((await told()).at(-1)).toContain('vinegar');
   const [one] = (await advice()).cards;
   const askForDraft = async (press: string) => {
@@ -333,7 +340,7 @@ test('knows the notebook only after a yes, and leads to the note', async () => {
   await call('allowAi', 'browsed', false);
   await expect.poll(async () => (await advice()).knows).toBe(false);
   expect(await askForDraft('draft-with-note')).not.toContain('vinegar');
-  await toolbox.getByRole('button', { name: 'From your note “Lens care”' }).click();
+  await fromNote.click();
   await expect(gloren.ui.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
     /vinegar/,
   );
@@ -342,7 +349,8 @@ test('knows the notebook only after a yes, and leads to the note', async () => {
 test('puts into a draft what fits from a folder, once the person lets it', async () => {
   const blog = join(folder, 'Blog');
   await mkdir(blog);
-  await writeFile(join(blog, 'lens.md'), '# Lens care\n\nI clean each Fresnel lens with vinegar.');
+  const lens = `# ${LONG_TITLE}\n\nI clean each Fresnel lens with vinegar.`;
+  await writeFile(join(blog, 'lens.md'), lens);
   await writeFile(join(blog, 'soup.md'), '# Soup\n\nMine has leeks.');
   await start();
   site.set('/home', timeline(...SIX));
@@ -361,7 +369,9 @@ test('puts into a draft what fits from a folder, once the person lets it', async
   await answer([{ ...TWO[0], note: 1 }], { draft: 'Try vinegar.' });
   await button().click();
   const reply = await card('You know how to clean one.');
-  await expect(reply.getByRole('button', { name: 'From your note “Lens care”' })).toBeVisible();
+  const fromNote = reply.getByRole('button', { name: `From your note “${LONG_TITLE}”` });
+  await expect(fromNote).toBeVisible();
+  expect(await reply.locator('.gl-advice').evaluate(isTooWide)).toBe(false);
   const draft = async (name: string) => {
     const before = (await told()).length;
     await reply.getByRole('button', { name, exact: true }).click();
@@ -378,7 +388,9 @@ test('puts into a draft what fits from a folder, once the person lets it', async
   const filled = await draft('Another draft');
   expect(filled).toContain('I clean each Fresnel lens with vinegar.');
   expect(filled).not.toContain('leeks');
-  await expect(reply.locator('.gl-advice-from')).toHaveText('Written with your notes: Lens care');
+  const from = reply.locator('.gl-advice-from');
+  await expect(from).toHaveText(`Written with your notes: ${LONG_TITLE}`);
+  expect(await reply.locator('.gl-advice').evaluate(isTooWide)).toBe(false);
   // A yes for the folder is none for a model that may not know the notebook.
   await call('allowAi', 'browsed', false);
   await expect.poll(async () => (await advice()).knows).toBe(false);
@@ -386,7 +398,7 @@ test('puts into a draft what fits from a folder, once the person lets it', async
   await call('allowAi', 'browsed', true);
   await expect.poll(async () => (await advice()).knows).toBe(true);
   expect(await draft('Another draft')).toContain('vinegar');
-  await reply.locator('.gl-advice-from').getByRole('button', { name: 'Lens care' }).click();
+  await from.getByRole('button', { name: LONG_TITLE }).click();
   await expect(gloren.ui.getByRole('textbox', { name: 'Note', exact: true })).toHaveValue(
     /vinegar/,
   );
