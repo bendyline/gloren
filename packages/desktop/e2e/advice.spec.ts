@@ -432,7 +432,8 @@ test('leaves out posts in other languages, also those that the site translated',
       '<div data-testid="tweetText">',
       `${above}<div data-testid="tweetText" dir="auto" lang="${lang}">`,
     );
-  const translated = `<div><div><svg></svg><span>Translated from Chinese</span></div>
+  // Without a size, the icon would be so high that the post covers the next one.
+  const translated = `<div><div><svg width="16" height="16"></svg><span>Translated from Chinese</span></div>
     <button>Show original</button></div>`;
   const quoted = `<div role="link">${translated}
     <div data-testid="tweetText" dir="auto" lang="en">The harbor is closed</div></div>`;

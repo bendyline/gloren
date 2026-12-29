@@ -169,17 +169,23 @@ test('a page may take Ctrl+F, but not Ctrl+W', async () => {
 
 test('a page can fill the screen, and gives it back', async () => {
   const page = await open('/film');
-  const size = () => page.evaluate(() => innerWidth * innerHeight);
+  /** What the interface keeps for itself. The size of the window is up to the system. */
+  const room = async () => {
+    const sizeOf = (one: Page) => one.evaluate(() => [innerWidth, innerHeight] as const);
+    const [[width, height], [pageWidth, pageHeight]] = [
+      await sizeOf(gloren.ui),
+      await sizeOf(page),
+    ];
+    return [width - pageWidth, height - pageHeight];
+  };
   const window = () =>
     gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFullScreen());
   await gloren.app.evaluate(({ BaseWindow }) => {
     const [window] = BaseWindow.getAllWindows();
-    // It fits on every screen. A window that was cut to fit may come back larger.
-    window?.setSize(900, 600);
     window?.once('enter-full-screen', () => Reflect.set(globalThis, 'isThere', true));
   });
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
-  const before = await size();
+  const before = await room();
+  expect(Math.min(...before)).toBeGreaterThan(0);
   await page.click('h1');
   await expect.poll(window).toBe(true);
   // A Mac takes its time to get there, and until then it does not go back.
@@ -191,12 +197,11 @@ test('a page can fill the screen, and gives it back', async () => {
   // The window may be large before the page hears that it fills the screen. Until then, the page
   // cannot give it back.
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
-  // The page has the room of the toolbar, too.
-  await expect.poll(size).toBeGreaterThan(before);
+  await expect.poll(room).toEqual([0, 0]);
   // Without an answer, for which a page that is not drawn would wait forever.
   await page.evaluate(() => void document.exitFullscreen());
   await expect.poll(window).toBe(false);
-  await expect.poll(size).toBe(before);
+  await expect.poll(room).toEqual(before);
 });
 
 test('a page that crashes takes nothing else with it', async () => {
