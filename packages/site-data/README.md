@@ -25,7 +25,7 @@ dependencies, so that it can be released on its own.
 | `hosts` | Where the site is, without `www.`. The same as `site` when missing. |
 | `entries` | Where its posts, jobs, links or search results are, [see below](#entries). May be missing. |
 | `account` | Where every page of the site shows who is signed in: `name` is [a place](#a-place), or several, with the name as in the field `author` of an entry. May be missing. |
-| `people` | What holds for everybody there. `page` is the address of somebody's own page, with `:name` for their name as in the field `author` of an entry. It has to be on one of the `hosts`. May be missing. |
+| `people` | What holds for everybody there. `page` is the address of somebody's own page, with `:name` for their name as in the field `author` of an entry. It has to be on one of the `hosts`. With `"byName": true`, cards name people by the field `name`, as on LinkedIn, where `author` is only a part of an address. May be missing. |
 | `actions` | What a person can do with posts, [see below](#what-a-person-can-do-with-posts). May be missing. |
 
 `account` must only fit the person's own name, in a place where no stranger can write, such as the menu of the site. When in
@@ -99,19 +99,40 @@ A selector alone means the text of the first element that fits. More is possible
 | | Does |
 | --- | --- |
 | `at` | The selector. Without it, the element looked in is the one that is meant. |
-| `from` | Look in the `item` (as usual), in the `next` element after it, or anywhere on the `page`. With `address`, the value is the address of the page itself. |
+| `from` | Look in the `item` (as usual), in the `next` element after it, or anywhere on the `page`. With `address`, the value is the address of the page itself, and with `id` the id of the entry. |
 | `around` | Look in the closest element around the item that fits this |
+| `says` | The name of another field. Only an element that has the text of that field in it counts, such as the link of whoever is in `name`, and not of who shared the post. |
 | `without` | Leave out a part of the text, such as a badge |
 | `attribute` | Take an attribute, not the text. Addresses in `href` and `src` are made whole. |
 | `starts` | The value begins with this, such as `@`, which is left out |
+| `until` | This is in the value, and is left out with all that comes after it |
 | `path` | The value is an address. Take the part of its path that has a name, as in `/*/status/:id`. |
 | `parameter` | The value is an address. Take what it says after this name, as `id` in `item?id=1`. |
 | `base64` | The value is packed behind these letters, as in the links of Bing: `a1` for `u=a1aHR0cHM6…` |
+| `protobuf` | The value is a message of Protocol Buffers in base64. Take the number (`sint64`) that these fields lead to, as in `2.1` for the first field of the message in the second. |
 | `zone` | What the site means when it leaves out the zone of a time, such as `Z` |
-| `snowflake` | The value is a number that begins with a time, as on X |
+| `snowflake` | The value is a number that begins with a time, as on X. Say from which moment it counts, in milliseconds since 1970. LinkedIn counts from `0`. |
+| `prepend` | Put this before the value at last |
 
-With `starts`, `path`, `parameter` or `base64`, elements whose value does not fit are passed over. Otherwise only the first element
-counts, even if it is empty.
+They work in this order, from top to bottom. With `starts`, `until`, `path`, `parameter`, `base64` or `protobuf`, elements whose
+value does not fit are passed over. Otherwise only the first element counts, even if it is empty.
+
+The last few are for a page that says little about its posts. LinkedIn only has a packed number in the name of an element, and
+both the address and the time of the post follow from it:
+
+```json
+"id": {
+  "at": "[id*='-replaceableCommentTools']",
+  "attribute": "id",
+  "until": "-replaceableCommentTools",
+  "protobuf": "1.1",
+  "prepend": "urn:li:activity:"
+},
+"fields": {
+  "url": { "from": "id", "prepend": "https://www.linkedin.com/feed/update/" },
+  "at": { "from": "id", "starts": "urn:li:activity:", "snowflake": 0 }
+}
+```
 
 Several places in a list are tried one after another. That is how one rule fits a site for people who are signed in and for
 those who are not.
@@ -167,6 +188,11 @@ such thing, with a `kind` of its own and with `item`, `id` and `fields`:
 The first that says something counts, in this order. A post inside another one answers that in any case. What is answered can be
 an entry of another kind, such as the link that comments are about, if both have their `id` from the same numbers.
 
+### The title of a post
+
+On most sites a post is only a `text`. On Reddit it also has a `title`, and often nothing else. There, `group` is the community that it
+was posted to, as people write it: `r/lamps`. Keep the title out of `text`, for Gloren shows both.
+
 ### What a post quotes
 
 Some sites show the post of somebody else inside of a post that comments on it. The fields `quotes`, with the author as in `author`, and
@@ -214,6 +240,8 @@ A post that the person likes can go into their notebook, if the rule says how to
 - `liked` is a selector for something in the item that is only there while the person who is signed in likes it. `reposted` is the
   same for a post that they shared again. It does not go into the notebook, but
   [recommendations](#what-a-person-can-do-with-posts) need it.
+- No selector gets into a shadow root. `{ "shadow": "button[aria-pressed='true']" }` looks into the one of the item itself, if it is
+  open. Each mark can also have several in a list, and any of them is enough.
 - Gloren only counts what changes right after the person pressed something, and asks once for the site.
 - `pictures` leaves out the face of the author, pictures that stand for a letter, and those of a quoted post.
 - `pnpm rules` cannot try `marks`, because a stranger likes nothing. Try them in Gloren while signed in.
@@ -248,12 +276,16 @@ With a part `actions`, AI can recommend what to do with the posts on a site. It 
 | `reply` | The address of the form for a reply, with `:id` for the `id` of the post and `:text` for the draft |
 | `post` | The address of the form for a post of one's own |
 | `longest` | How many characters a post can have |
+| `like` | What the site calls a like, if that is another word: `{ "name": "Upvote", "done": "Upvoted", "icon": "arrow" }`. Without `icon`, it is a heart. |
+| `customs` | What is special about the site, in a few sentences for the model: who sees a like, what people think of a reply, what is not worth one. "They" is the person. |
 
 - Each may be missing. Without an address, the person copies the draft. `{}` is enough to have recommendations at all.
 - Only take an address that opens a form and sends nothing by itself. The person has to press the button there.
 - A like is only recommended if the rule has the mark `liked`, and a repost only with `reposted`. Otherwise Gloren could not tell
   whether the person did it already.
 - `pnpm rules` cannot try the forms, because they need a sign-in.
+- `customs` is a part of the instructions of the model. So write it yourself, and never take it from a page of the site. Say only what a
+  model would get wrong otherwise. That an upvote is anonymous, for example, changes what it does for somebody's standing.
 
 ### Rules that last
 
@@ -275,7 +307,8 @@ pnpm rules x.com                   # one of the sites that are here
 ```
 
 This visits the real pages as a stranger. Google takes such a stranger for a robot, so `google.com.json` has no examples, and
-has to be tried in Gloren. Bing shows strangers its results, but no answer of its AI. For those, for a page that needs a
+has to be tried in Gloren, and so does Reddit. Bing shows strangers its results, but no answer of its AI. LinkedIn shows them another
+page than those who are signed in, and its rule is for both. For those, for a page that needs a
 sign-in, and to see whether `account` is right, open it in Gloren with your file. The collection says who you are on which site:
 
 ```bash

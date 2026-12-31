@@ -32,16 +32,19 @@ Only where a site never had an icon, the middle of the picture that the page giv
 stranger chose that picture, so it is made small in the process of the page and not in main.
 
 **A pin belongs to a page**, and not only to its tab. The person can go on from there, and the tab stays pinned, but the pin in
-the address bar is off (`atPin`). To pin the other page, too, leaves it where it is, and the first page comes back beside it in
-a pinned tab of its own. It loads when the person goes there. At the next start, a pinned tab is at its own page again, and what
-the person saw last is a step forward (`atStart`).
+the address bar is off (`atPin`). In the pane, the tab keeps the title and the icon that the page had when it was pinned
+(`PinState`), whatever loads in it, and a click on it leads back to that page (`goToPin`). At the next start, it is there again,
+too (`atStart`). Both times, what the person saw last is a step forward. The shortcuts for tabs only show the tab, as it is.
+To pin the other page, too, leaves it where it is, and the first page comes back beside it in a pinned tab of its own. It loads
+when the person goes there.
 
 **A tab can have a notice** (`TabNotice`), which is a dot, or a number. The first of these that is true:
 
 1. The page asks something, such as for the camera, and is not in front.
 2. [A check](#versions-of-pages) found something new since the person was last on the page. This is there at the start, too.
 3. The site counts something before its title, as in `(3) Feed`. The number only shows while the pane is a toolbar, for otherwise
-   the title is there. It needs a page that has loaded: what was counted in the last run says nothing about now.
+   the title is there, and beside the title of a pinned tab, which never has it. It needs a page that has loaded: what was
+   counted in the last run says nothing about now.
 
 Built-in pages (`gloren://history` and the like) are drawn by the interface. They are not web pages with extra rights, so no
 page with extra rights exists that a site could try to reach.
@@ -224,6 +227,9 @@ stay text.
 **The table.** `entries` in `versions.sqlite` has each of them once, and `sightings` says on which pages it was, when, and when
 a list no longer had it. `gloren://collection` shows them. They outlast the versions they came from, and go with the
 only page they were on, with the history, or one by one.
+
+**A comment with its answers inside**, as on Reddit, is there without them: the answers are entries of their own, and a card beside the
+comment is beside its own words (`boxOf` in `places.ts`).
 
 **A quoted post** is no entry of its own, for the page only shows a part of it. The post that has it inside says in `quotes` whose it
 is, and in `quoted` what it says. A model needs that, for the words around it often speak to its author.
@@ -591,13 +597,29 @@ the first right, and said of the second that it cannot tell which posts nobody a
 
 ## Recommendations
 
-On a site like X, AI can say which posts are worth a like, a repost or a reply, and why. It can also suggest a post of the
+On X, LinkedIn and Reddit, AI can say which posts are worth a like, a repost or a reply, and why. It can also suggest a post of the
 person's own. All of this runs in main (`adviser.ts`), so it goes on while the toolbox is closed, and no yes depends on the
 interface.
 
 **Where.** On pages with [a rule that finds posts](#entries), if the data of the site also has a part
-[`actions`](../packages/site-data/README.md#what-a-person-can-do-with-posts). So far that is X. A like or a repost is only
-recommended where the rule can see whether the person did it already.
+[`actions`](../packages/site-data/README.md#what-a-person-can-do-with-posts). A like or a repost is only recommended where the
+rule can see whether the person did it already.
+
+| | X | LinkedIn | Reddit |
+| --- | --- | --- | --- |
+| On | posts and replies | posts, but not the comments below them | posts and comments |
+| A like | Like | Like | Upvote |
+| A repost | yes | no: nothing on the page says that the person did it | there is none |
+| A draft | opens the form of the site | is copied by the person | is copied by the person |
+
+**Customs of a site.** The same act means something else elsewhere: many people see a like on LinkedIn, and nobody sees who gave an
+upvote on Reddit. So the data of a site can have a few sentences about that (`customs`), which the model gets with its instructions, for
+recommendations and for drafts. They are Gloren's own words, and never those of the site.
+
+**What was not tried.** Reddit asks strangers to prove that they are human, and LinkedIn shows them another page than its members. Their rules come from what
+several others wrote about these pages in the second half of 2026, and from the page that LinkedIn shows to strangers. The tests use pages
+made like those. On LinkedIn, the name of the author and whether the person likes a post come from labels in English. In another
+language, a card may recommend a like for a post that has one.
 
 **When.** Nothing is read by itself at first. The person has the button in the title bar, the menu, or Ctrl+Shift+E. That reads the
 posts in view and one screen further, 20 at most. For each site, the person can also have it go on as they scroll. Then a post is
@@ -612,8 +634,8 @@ language, the post counts. The toolbox says how many were left out, and a checkb
 
 **What the model gets.** One request has up to ten posts, as many as it has room for:
 
-- each post with its author, its time and its numbers, with the post that it quotes, and with the one that it answers if the page
-  has that,
+- each post with its author, its title and community if it has them, its time and its numbers, with the post that it quotes, and
+  with the one that it answers if the page has that,
 - whom it speaks to, if that is somebody else: `"You" in it is @mara, and not the person.` Without that, a small model takes each
   "you" for the person, and drafts an answer in the place of somebody else,
 - the goal: *what builds my standing*, or *only where I can add something*, and when to recommend what,

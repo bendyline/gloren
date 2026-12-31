@@ -588,6 +588,17 @@ export function parseSavedWindows(value: unknown): SavedWindow[] {
   });
 }
 
+/** The last time that a tab was at the pinned page, or else the next. -1 once that fell out of its history. */
+export function indexOfPin(
+  entries: readonly { readonly url: string }[],
+  index: number,
+  pin: PinnedPage,
+): number {
+  const isPin = ({ url }: { readonly url: string }) => isSamePage(url, pin.url);
+  const before = entries.slice(0, index + 1).findLastIndex(isPin);
+  return before >= 0 ? before : entries.findIndex(isPin);
+}
+
 /**
  * How a tab begins the next run. A pinned one shows its own page again, wherever the person went from
  * there. That is still in its history, and mostly one step forward.
@@ -595,9 +606,7 @@ export function parseSavedWindows(value: unknown): SavedWindow[] {
 export function atStart(tab: SavedTab): SavedTab {
   const { pin, entries, index } = tab;
   if (!pin || !isWebUrl(pin.url)) return tab;
-  const isPin = ({ url }: { readonly url: string }) => isSamePage(url, pin.url);
-  const before = entries.slice(0, index + 1).findLastIndex(isPin);
-  const found = before >= 0 ? before : entries.findIndex(isPin);
+  const found = indexOfPin(entries, index, pin);
   return found >= 0
     ? { ...tab, internal: null, index: found }
     : { ...tab, internal: null, entries: [pin, ...entries], index: 0 };

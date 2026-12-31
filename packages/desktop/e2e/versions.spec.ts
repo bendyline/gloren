@@ -166,7 +166,10 @@ test('shows a page as it was, without its scripts and without the network', asyn
         title: window?.getTitle(),
         scripts:
           contents && Reflect.get(contents, 'getLastWebPreferences').call(contents).javascript,
-        picture: (await contents?.capturePage())?.toBitmap().some((byte) => byte < 100),
+        // A Mac refuses while the window is not drawn yet.
+        picture: (await contents?.capturePage().catch(() => null))
+          ?.toBitmap()
+          .some((byte) => byte < 100),
         loading: contents?.isLoading(),
       };
     });

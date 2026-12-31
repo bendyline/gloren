@@ -4,6 +4,7 @@
  * has it for all of them, and explains how to write it. It is data and never code.
  */
 import { z } from 'zod';
+import type { LikeName } from './advice.ts';
 import {
   type EntryRule,
   EntryRulesSchema,
@@ -42,6 +43,8 @@ const PeopleSchema = z.strictObject({
       (page) => page.split(':name').length === 2 && isWholeAddress(profileAt(page, 'a')),
       'has to be a whole address, with ":name" in it once',
     ),
+  /** They know each other by the field `name`. What is in `author` is only a part of an address. */
+  byName: z.boolean().optional(),
 });
 
 const Composer = z
@@ -51,6 +54,11 @@ const Composer = z
     (address) => address.split(':text').length === 2 && isWholeAddress(address),
     'has to be a whole address, with ":text" in it once',
   );
+
+const Word = z
+  .string()
+  .max(20)
+  .regex(/^\p{L}[\p{L} ]*$/u);
 
 /**
  * What a person can do with posts on the site, for what AI recommends. Gloren never does it itself:
@@ -66,6 +74,20 @@ const ActionsSchema = z.strictObject({
   post: Composer.optional(),
   /** How many characters a post can have. */
   longest: z.number().int().min(1).max(100_000).optional(),
+  /** What the site calls a like, before and after, if that is another word. */
+  like: z
+    .strictObject({
+      name: Word,
+      done: Word,
+      /** A heart when missing. */
+      icon: z.literal('arrow').optional(),
+    })
+    .optional(),
+  /**
+   * What is special about the site, for a model that recommends something there: who sees a like, what
+   * people think of a reply. It becomes a part of the instructions, so it is never a text of the site.
+   */
+  customs: z.string().min(1).max(1_000).optional(),
 });
 
 /** The file of one site. */
@@ -103,6 +125,10 @@ export interface SiteActions {
   readonly reply: string | null;
   readonly post: string | null;
   readonly longest: number | null;
+  /** Null where it is a like. */
+  readonly like: LikeName | null;
+  /** What is special about the site, in Gloren's own words. */
+  readonly customs: string | null;
 }
 
 /** The address of the form of a site, with a draft in it. */
@@ -128,7 +154,11 @@ export type SiteData = ReadonlyMap<string, KnownSite>;
 function actionsIn(part: unknown): SiteActions | null {
   const { data } = ActionsSchema.safeParse(part);
   if (!data) return null;
-  return { reply: data.reply ?? null, post: data.post ?? null, longest: data.longest ?? null };
+  const { reply = null, post = null, longest = null, like, customs = null } = data;
+  return {
+    ...{ reply, post, longest, customs },
+    like: like ? { name: like.name, done: like.done, icon: like.icon ?? 'like' } : null,
+  };
 }
 
 /** A later file about the same host replaces an earlier one. */
@@ -140,10 +170,12 @@ export function readSiteData(files: readonly unknown[]): SiteData {
     const { site, hosts = [site] } = parsed.data;
     const entries = EntryRulesSchema.safeParse(parsed.data.entries);
     const account = AccountSchema.safeParse(parsed.data.account);
-    const profile = PeopleSchema.safeParse(parsed.data.people).data?.page ?? null;
+    const people = PeopleSchema.safeParse(parsed.data.people).data;
+    const profile = people?.page ?? null;
+    const about = { profile, byName: people?.byName ?? false };
     const known = {
       site,
-      entryRules: entries.success ? entryRulesOf(site, entries.data, profile) : [],
+      entryRules: entries.success ? entryRulesOf(site, entries.data, about) : [],
       accountRule: account.success ? { site, name: placesOf(account.data.name) } : null,
       profile,
       actions: actionsIn(parsed.data.actions),

@@ -57,9 +57,10 @@ export function lineOf(
   const who = somebody(said('author'), kind === 'post' ? said('name') : '', kept?.own);
   const answers = kept?.answers;
   const whom = somebody(short(answers?.author ?? fields.to), '', answers?.own);
+  const where = kind === 'post' && said('group') ? ` in ${said('group')}` : '';
   const what =
     kind === 'post'
-      ? `${who}${whom && ` to ${whom}`}: ${said('text') || '(no text)'}`
+      ? `${who}${whom && ` to ${whom}`}${where}: ${[said('title'), said('text')].filter(Boolean).join(' | ') || '(no text)'}`
       : kind === 'answer'
         ? `AI of the search engine, asked for ${JSON.stringify(said('title'))}: ${short(fields.text, 2_000)}`
         : kind === 'result'

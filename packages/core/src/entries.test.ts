@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedOf } from './entries.ts';
+import { changedOf, entryWords } from './entries.ts';
 import { PATH_PATTERN, fitsPath, takeFrom } from './paths.ts';
 
 describe('patterns for a path', () => {
@@ -30,6 +30,18 @@ describe('patterns for a path', () => {
       expect(bad).not.toMatch(PATH_PATTERN);
     }
   });
+});
+
+it('says what an entry says, with the title of a post that has one', () => {
+  const words = (fields: object) => entryWords({ kind: 'post', fields: { ...fields } });
+  expect(words({ text: 'It is lit' })).toBe('It is lit');
+  expect(words({ title: 'Is it lit?' })).toBe('Is it lit?');
+  expect(words({ title: 'Is it lit?', text: 'I cannot see it.' })).toBe(
+    'Is it lit?\nI cannot see it.',
+  );
+  expect(words({ author: 'mara' })).toBe('(no text)');
+  const link = { title: 'Lamps', text: 'No field of a link' };
+  expect(entryWords({ kind: 'link', fields: link })).toBe('Lamps');
 });
 
 it('says how much changed', () => {

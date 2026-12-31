@@ -70,6 +70,8 @@ And some of Gloren's own:
 - **Electron stays close to the newest release**, unlike in our other apps. Every Chromium release fixes security holes that
   are then public.
 - **Playwright's keys skip the browser's shortcuts.** Use `press` in `e2e/launch.ts` for those.
+- **On Windows, tests open windows that nobody sees** and that never take the keyboard, so that people can work on. CI shows
+  them. `GLOREN_SHOW=1` shows them here, too: use it to watch a test, or when one fails only in CI.
 - **An address shows before its page is there.** In a test, wait for `load: 'idle'` as well.
 - **What Gloren knows about a site is data.** What a rule needs beyond a selector becomes a part of the format, never code for
   that site.

@@ -1,5 +1,5 @@
-import type { EntryRule, Mark } from '@bendyline/gloren';
-import { type PickedEntry, itemsOf, ownIn, pickEntries } from './entries.ts';
+import type { EntryRule, Mark, Sign } from '@bendyline/gloren';
+import { type PickedEntry, all, itemsOf, ownIn, pickEntries } from './entries.ts';
 
 /** A site shows a Like at once, or when its server has answered. Later, it was not the person's press. */
 const COUNTS_MS = 5_000;
@@ -79,9 +79,17 @@ export function marksSince(): MarksRead | null {
 
 /** What the site shows on an entry that the person did to it. */
 export const marksOn = ({ marks, item: selector }: EntryRule, item: Element): Mark[] =>
-  (Object.entries(marks) as [Mark, string][]).flatMap(([mark, at]) =>
-    ownIn(item, at, selector).length > 0 ? [mark] : [],
+  (Object.entries(marks) as [Mark, readonly Sign[]][]).flatMap(([mark, signs]) =>
+    signs.some((sign) => signIn(item, sign, selector).length > 0) ? [mark] : [],
   );
+
+/** A closed shadow root stays closed, for this looks at a page as its own scripts could. */
+const signIn = (item: Element, sign: Sign, items: string): Element[] =>
+  typeof sign === 'string'
+    ? ownIn(item, sign, items)
+    : item.shadowRoot
+      ? all(item.shadowRoot, sign.shadow)
+      : [];
 
 /** A page can show an entry twice, as beside its picture, and mark only one of them. */
 function likesOf(

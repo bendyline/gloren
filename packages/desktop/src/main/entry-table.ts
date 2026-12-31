@@ -61,16 +61,18 @@ const GONE = `(SELECT CASE WHEN MAX(gone_at) > MAX(last_at) THEN MAX(gone_at) EN
 /** Something about what an entry answers, wherever that was seen. */
 const ofParent = (what: string) => `(SELECT ${what} FROM entries p
   WHERE p.site = entries.site AND p.key = entries.parent AND ${what} IS NOT NULL LIMIT 1)`;
+/** With its title, if it has one. Null for one that says nothing. */
+const WORDS = `NULLIF(substr(concat_ws(char(10), p.title, p.text), 1, 300), '')`;
 /** Whom it answers. Many pages only say which entry it answers, and another one who wrote that. */
 const WHOM = `IFNULL(recipient, ${ofParent('p.author')})`;
 const isPerson = (name: string) =>
   `EXISTS (SELECT 1 FROM accounts a WHERE a.site = entries.site AND a.name = ${name})`;
 /** All that the interface and a model learn about an entry, but not whether it is gone. */
 const SHOWN = `entries.*, ${isPerson('author')} AS own, ${WHOM} AS whom,
-  ${isPerson(WHOM)} AS to_person, ${ofParent('substr(IFNULL(p.text, p.title), 1, 300)')} AS answered`;
+  ${isPerson(WHOM)} AS to_person, ${ofParent(WORDS)} AS answered`;
 
 const HAS_WORD = `concat_ws(' ', site, title, author, text, fields ->> '$.name',
-  fields ->> '$.company', fields ->> '$.team', fields ->> '$.place') LIKE ? ESCAPE '\\'`;
+  fields ->> '$.company', fields ->> '$.team', fields ->> '$.place', fields ->> '$.group') LIKE ? ESCAPE '\\'`;
 const HAS_NAME = `fields ->> '$.name' LIKE ? ESCAPE '\\'`;
 const NAMED = `(author = ? COLLATE NOCASE OR ${HAS_NAME})`;
 /** What one site writes in an address, people know by the name that others of their entries have. */

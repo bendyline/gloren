@@ -169,27 +169,57 @@ test('a page may take Ctrl+F, but not Ctrl+W', async () => {
 
 test('a page can fill the screen, and gives it back', async () => {
   const page = await open('/film');
-  const size = () => page.evaluate(() => innerWidth * innerHeight);
+  /** What the interface keeps for itself. */
+  const room = async () => {
+    const sizeOf = (one: Page) => one.evaluate(() => [innerWidth, innerHeight] as const);
+    const [[width, height], [pageWidth, pageHeight]] = [
+      await sizeOf(gloren.ui),
+      await sizeOf(page),
+    ];
+    return [width - pageWidth, height - pageHeight];
+  };
   const window = () =>
     gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFullScreen());
-  const before = await size();
+  await gloren.app.evaluate(({ BaseWindow }) => {
+    const [window] = BaseWindow.getAllWindows();
+    window?.setSize(900, 600);
+    window?.once('enter-full-screen', () => Reflect.set(globalThis, 'isThere', true));
+  });
+  const windowSize = () =>
+    gloren.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getSize());
+  await expect.poll(windowSize).toEqual([900, 600]);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(700);
+  const before = await room();
+  expect(Math.min(...before)).toBeGreaterThan(0);
   await page.click('h1');
   await expect.poll(window).toBe(true);
-  // The page has the room of the toolbar, too.
-  await expect.poll(size).toBeGreaterThan(before);
-  await page.evaluate(() => document.exitFullscreen());
+  // A Mac takes its time to get there, and until then it does not go back.
+  if (process.platform === 'darwin') {
+    await expect
+      .poll(() => gloren.app.evaluate(() => Reflect.get(globalThis, 'isThere')))
+      .toBe(true);
+  }
+  // The window may be large before the page hears that it fills the screen. Until then, the page
+  // cannot give it back.
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+  await expect.poll(room).toEqual([0, 0]);
+  // Without an answer, for which a page that is not drawn would wait forever.
+  await page.evaluate(() => void document.exitFullscreen());
   await expect.poll(window).toBe(false);
-  await expect.poll(size).toBe(before);
+  await expect.poll(room).toEqual(before);
+  // A Mac makes the window as large as it was when it opened, at least after `setSize`.
+  if (process.platform !== 'darwin') await expect.poll(windowSize).toEqual([900, 600]);
 });
 
 test('a page that crashes takes nothing else with it', async () => {
   // No other tab has this address.
   const page = await open('/storage');
+  // Not `forcefullyCrashRenderer`: on Linux, the system may first write down all that was in the
+  // memory of the process, and until then nobody hears that it is gone.
   await gloren.app.evaluate(({ webContents }, url) => {
-    webContents
-      .getAllWebContents()
-      .find((one) => one.getURL() === url)
-      ?.forcefullyCrashRenderer();
+    const contents = webContents.getAllWebContents().find((one) => one.getURL() === url);
+    if (!contents) throw new Error(`No page at ${url}`);
+    process.kill(contents.getOSProcessId(), 'SIGKILL');
   }, page.url());
   await expect(gloren.ui.getByRole('heading')).toHaveText('This page stopped working');
   await gloren.ui.getByRole('button', { name: 'Load it again' }).click();

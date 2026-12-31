@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { unreadIn } from './notice.ts';
+import { unreadIn, withoutUnread } from './notice.ts';
 
 it('finds what a site counts before its title, and no other number', () => {
   expect(unreadIn('(3) Feed | Lamps')).toBe(3);
@@ -14,5 +14,7 @@ it('finds what a site counts before its title, and no other number', () => {
     '3 ways to light a room',
   ]) {
     expect(unreadIn(title)).toBe(0);
+    expect(withoutUnread(title)).toBe(title);
   }
+  expect(withoutUnread('(1,204) Inbox (work)')).toBe('Inbox (work)');
 });

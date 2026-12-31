@@ -21,6 +21,7 @@ const ME: AboutPerson = {
   tags: ['harbor'],
   ownPosts: [{ text: 'I cleaned a Fresnel lens today.' }],
   prompts: {},
+  customs: null,
 };
 const post = (text: string, more: Partial<PostForAdvice> = {}): PostForAdvice => ({
   fields: { author: 'foobar', text, at: NOW - 60_000, url: 'https://x.com/foobar/status/1' },
@@ -129,6 +130,34 @@ describe('the question', () => {
       { longest: 280, now: NOW },
     );
     expect(textOf({ messages })).toContain('"You" in it is @mara, and not the person.');
+  });
+
+  it('says what is special about the site, for a draft as well', () => {
+    const there = { ...ME, site: 'reddit.com', customs: 'An upvote is anonymous.' };
+    const special = 'What is special about reddit.com: An upvote is anonymous.';
+    const [rules] = ask([post('A lens')], {}, there).messages;
+    expect(rules?.content).toContain(special);
+    const reply = { kind: 'reply', post: post('A lens'), personal: false, noteId: null } as const;
+    const [draftRules] = askForDraft(there, reply, { longest: null, now: NOW }).messages;
+    expect(draftRules?.content).toContain(special);
+    expect(textOf(ask([post('A lens')]))).not.toContain('What is special');
+  });
+
+  it('has the title of a post, and where it was posted', () => {
+    const fields = {
+      author: 'foobar',
+      title: 'Is it lit?',
+      text: 'I cannot see',
+      group: 'r/lamps',
+    };
+    expect(textOf(ask([post('', { fields })]))).toContain(
+      '@foobar in r/lamps: Is it lit? | I cannot see',
+    );
+    expect(textOf(ask([post('', { fields: { title: '<own_words>', text: 'Hi' } })]))).toContain(
+      '## Post 1\n(Left out.)',
+    );
+    const wrote = { ...ME, ownPosts: [{ title: 'My lens', text: 'It is clean' }] };
+    expect(textOf(ask([post('A lens')], {}, wrote))).toContain('- My lens It is clean');
   });
 
   it('takes as many posts as there is room for, and at least one', () => {

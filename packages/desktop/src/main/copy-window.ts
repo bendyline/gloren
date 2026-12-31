@@ -1,7 +1,8 @@
 import { isWebUrl } from '@bendyline/gloren';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, screen } from 'electron';
 import { COPY_PREFERENCES, type OpenCopy, copySession } from './copy-session.ts';
 import { INLINE_FILES } from './mhtml.ts';
+import { placeWindow } from './window-place.ts';
 
 const GESTURE_MS = 2_000;
 
@@ -17,15 +18,16 @@ export function showCopy(id: number, copy: OpenCopy, openUrl: (url: string) => v
 
   const when = new Date(copy.at).toLocaleString([], { dateStyle: 'long', timeStyle: 'short' });
   const window = new BrowserWindow({
-    width: 1200,
-    height: 860,
+    ...placeWindow({ width: 1200 }, screen),
     title: `Kept on ${when}: ${copy.title || copy.url}`,
     backgroundColor: '#ffffff',
+    show: false,
     webPreferences: {
       ...COPY_PREFERENCES,
       session: copySession(`copy-${id}`, () => copy),
     },
   });
+  window.show();
   windows.set(id, window);
   window.once('closed', () => windows.delete(id));
   // Its shortcuts would act on another window.

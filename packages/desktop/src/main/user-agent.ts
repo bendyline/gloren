@@ -40,16 +40,20 @@ export function clientHints(platform: string, chromium: string): Record<string, 
   };
 }
 
-/** The languages of the system, each followed by its plain form, as Chrome lists them. */
+/**
+ * The languages of the system, each followed by its plain form, as Chrome lists them. A Linux
+ * without a language says `c` or `posix`, which is none, and which no other browser sends.
+ */
 export function acceptLanguages(system: readonly string[]): string {
+  const known = system.filter((language) => /^[a-z]{2,3}(?:-|$)/i.test(language));
   const languages = new Set<string>();
-  for (const [index, language] of system.entries()) {
+  for (const [index, language] of known.entries()) {
     languages.add(language);
     const [plain = ''] = language.split('-');
     // `en-US, en-GB` has its `en` after both.
-    if (!system.slice(index + 1).some((other) => other.split('-')[0] === plain)) {
+    if (!known.slice(index + 1).some((other) => other.split('-')[0] === plain)) {
       languages.add(plain);
     }
   }
-  return [...languages].filter(Boolean).join(',') || 'en-US,en';
+  return [...languages].join(',') || 'en-US,en';
 }

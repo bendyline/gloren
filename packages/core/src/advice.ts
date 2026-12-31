@@ -8,6 +8,13 @@ import type { EntryFields, EntryKind } from './entries.ts';
 export const ADVICE_ACTS = ['like', 'repost', 'reply'] as const;
 export type AdviceAct = (typeof ADVICE_ACTS)[number];
 
+/** What a site calls a like, such as `Upvote` and `Upvoted`, and the icon for it. */
+export interface LikeName {
+  readonly name: string;
+  readonly done: string;
+  readonly icon: 'like' | 'arrow';
+}
+
 /** A note of the person, as a card names it. */
 export interface AdviceNote {
   readonly id: string;
@@ -39,6 +46,8 @@ export interface AdviceCard {
   /** The person asked to see the post, and it is not on the page any more. */
   readonly gone: boolean;
   readonly acts: readonly { readonly act: AdviceAct; readonly done: boolean }[];
+  /** Null where a like is called so. */
+  readonly like: LikeName | null;
   /** Why, in the words of a model that read what strangers wrote. */
   readonly reason: string;
   /** The note it is based on. */

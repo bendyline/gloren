@@ -49,6 +49,7 @@ const RULE: EntryRule = {
   pictures: null,
   face: null,
   profile: 'https://x.example/:name',
+  byName: false,
 };
 const read = (fields: Record<string, string>, more = {}) => ({
   url: HOME,
@@ -97,6 +98,22 @@ describe('the posts in front of the person', () => {
       { author: 'Keeper', own: true, words: 'The lamp is lit' },
       { author: 'dusk', own: false, words: null },
       null,
+    ]);
+  });
+
+  it('come with the title of what they answer, which may have nothing else', () => {
+    const entries = [
+      { id: '1', fields: { author: 'mara', title: 'Is it lit?' } },
+      { id: '2', fields: { author: 'mara', title: 'Is it lit?', text: 'I cannot see' } },
+      { id: '3', fields: { text: 'It is', parent: '1' } },
+      { id: '4', fields: { text: 'Look again', parent: '2' } },
+    ];
+    const near = ['3', '4'].map((id) => ({ id, marks: [] }));
+    const nearby = { entries: read({}, { items: 4, entries }), near, account: null };
+    const { posts } = foundNearby(nearby, { entries: RULE, account: null }, NOW);
+    expect(posts.map(({ answers }) => answers?.words)).toEqual([
+      'Is it lit?',
+      'Is it lit?\nI cannot see',
     ]);
   });
 
@@ -197,6 +214,15 @@ describe('an entry for the notebook', () => {
     await keep(entry, loaded.slice(0, 1));
     expect(kept[3]).toEqual([about, null, []]);
     expect(kept).toHaveLength(4);
+
+    // Of a title that is too long for a note, nothing is lost.
+    const textWith = async (title: string) => {
+      await keep({ ...entry, fields: { ...fields, title } } as typeof entry, []);
+      return (kept.at(-2)?.[1] as { text: string }).text;
+    };
+    expect(await textWith('Is it lit?')).toBe('Two lamps');
+    const long = `${'lamp '.repeat(20)}end`;
+    expect(await textWith(long)).toBe(`${long}\n\nTwo lamps`);
   });
 });
 
@@ -415,6 +441,8 @@ describe('comparing entries', () => {
     const long = entryLine('post', post('1', `a\n${'b'.repeat(900)}`), HOME);
     expect(long.length).toBeLessThan(260);
     expect(plainLine(long)).toMatch(/^@mara: a b+…$/);
+    const titled = { id: '1', fields: { author: 'mara', title: 'Is it lit?', text: 'I see fog' } };
+    expect(entryLine('post', titled, HOME)).toBe('@mara: Is it lit? I see fog');
     expect(entryLine('post', post('1', 'Yes', { to: 'foobar', parent: '9' }), HOME)).toBe(
       '[@mara](/mara/status/1) to @foobar: Yes',
     );
@@ -796,6 +824,18 @@ describe('the archive', () => {
       // Also by the name that only their own post has.
       expect(lookUp({ to: { name: 'foo bar' } })).toEqual(['It is', 'So it is']);
       expect(lookUp({ to: { name: '_oobar' } })).toEqual([]);
+    });
+
+    it('knows the title of a post that somebody answers, and finds it by its community', async () => {
+      const asks = { title: 'Is it lit?', group: 'r/lamps' };
+      await archive.keep(
+        look(
+          posts(by('foobar', '20', 'I see fog', asks), by('mara', '21', 'Dimly', { parent: '20' })),
+          1,
+        ),
+      );
+      expect(find({ search: 'dimly' })[0]?.answers?.words).toBe('Is it lit?\nI see fog');
+      expect(search('r/lamps')).toEqual(['I see fog']);
     });
 
     it('learns what a post answers from another page, and forgets it with that', async () => {

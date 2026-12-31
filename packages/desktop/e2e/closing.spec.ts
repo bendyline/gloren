@@ -15,7 +15,7 @@ const button = (name: string) => gloren.ui.getByRole('button', { name, exact: tr
 const tab = (name: string) => gloren.ui.getByRole('tab', { name, exact: true });
 /** The tabs of the first window. A pinned one has a star. */
 const tabs = async () =>
-  (await gloren.state()).tabs.map(({ title, pinned }) => (pinned ? `${title}*` : title));
+  (await gloren.state()).tabs.map(({ title, pin }) => (pin ? `${title}*` : title));
 const isLoaded = async (title: string) =>
   (await gloren.state()).tabs.find((one) => one.title === title)?.load === 'idle' &&
   gloren.app.windows().some((one) => one.url() === `${site.url}/${title}`);

@@ -120,6 +120,12 @@ describe('an entry for a model', () => {
     );
   });
 
+  it('says the title of a post, and where it was posted', () => {
+    const fields = { author: 'mara', title: 'Is it lit?', text: 'I see fog', group: 'r/lamps' };
+    expect(lineOf('post', fields)).toBe('- @mara in r/lamps: Is it lit? | I see fog');
+    expect(lineOf('post', { author: 'mara', title: 'Is it lit?' })).toBe('- @mara: Is it lit?');
+  });
+
   it('says whose post it shows inside of it', () => {
     const fields = { author: 'mara', text: 'You did it', quotes: 'foobar', quoted: 'It is\nlit' };
     expect(lineOf('post', fields)).toBe('- @mara: You did it | quoting @foobar: "It is lit"');

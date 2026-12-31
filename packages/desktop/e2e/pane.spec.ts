@@ -144,9 +144,10 @@ test('the toolbox gets wider and narrower, too, and the page follows', async () 
     await gloren.ui.mouse.move(x + width / 2 + by, y + 200, { steps: 5 });
     await gloren.ui.mouse.up();
   };
-  await pull(-100);
-  await expect.poll(width).toBe(440);
-  expect((await stage()).x + (await stage()).width).toBe(window - 440 - 8);
+  // Not wider, for it takes at most 40% of the window, and some screens have only 1024 pixels.
+  await pull(-60);
+  await expect.poll(width).toBe(400);
+  expect((await stage()).x + (await stage()).width).toBe(window - 400 - 8);
   expect(await address()).toEqual(await page());
   // It stops where its tools still fit, and the buttons above it.
   await pull(400);

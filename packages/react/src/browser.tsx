@@ -278,7 +278,7 @@ function Toolbar({
           label="Gloren home"
           filled
           // A pinned tab keeps its page, as it does when the person types an address.
-          onClick={() => host.go(internalUrl('newtab'), tab?.pinned ? 'new-tab' : 'here')}
+          onClick={() => host.go(internalUrl('newtab'), tab?.pin ? 'new-tab' : 'here')}
         />
         <IconButton
           name="back"

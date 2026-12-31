@@ -8,6 +8,7 @@ import {
 } from '@bendyline/gloren';
 import { type Answer, type Memory, findAnswers, newMemory } from './answers.ts';
 import { type PictureName, childrenOf, isShown, nameOf } from './dom.ts';
+import { numberIn, textIn } from './packed.ts';
 
 const MOST_ENTRIES = 1_000;
 const LONGEST_VALUE = 4_000;
@@ -73,7 +74,7 @@ function readList(rule: EntryRule, memory: Memory): Omit<EntriesRead, 'beside'> 
     if (!id || entries.has(id)) continue;
     const fields: Record<string, string> = {};
     for (const [name, places] of Object.entries(rule.fields)) {
-      const value = firstValue(places, item, rule.item);
+      const value = firstValue(places, item, rule.item, { id, fields: rule.fields });
       if (value) fields[name] = value;
     }
     const { id: parent, to } = answers.get(item) ?? {};
@@ -109,7 +110,8 @@ export function pickEntries(rule: EntryRule, ids: ReadonlySet<string>): PickedEn
     .map((entry) => {
       const item = elementOf(rule, entry.id);
       const { text: places } = rule.fields;
-      const text = item && places && firstValue(places, item, rule.item, LONGEST_PICKED);
+      const known = { id: entry.id, fields: rule.fields, longest: LONGEST_PICKED };
+      const text = item && places && firstValue(places, item, rule.item, known);
       return {
         ...entry,
         fields: text ? { ...entry.fields, text } : entry.fields,
@@ -177,7 +179,7 @@ function answersOf(
   const { answers, fields, item: selector } = rule;
   if (!answers) return new Map();
   const value = (places: readonly Place[], item: Element | null) =>
-    item ? firstValue(places, item, selector) : readPlace(places);
+    item ? firstValue(places, item, selector, { id: idOf(rule, item), fields }) : readPlace(places);
   return findAnswers(
     {
       rule: answers,
@@ -204,7 +206,7 @@ export const readPlace = (places: readonly Place[]): string | null =>
   firstValue(places, document.documentElement, null);
 
 /** A selector that this Chromium does not know finds nothing. */
-function all(root: ParentNode, selector: string): Element[] {
+export function all(root: ParentNode, selector: string): Element[] {
   try {
     return [...root.querySelectorAll(selector)];
   } catch {
@@ -212,15 +214,24 @@ function all(root: ParentNode, selector: string): Element[] {
   }
 }
 
+/** What a place can ask for besides the page. */
+interface Known {
+  readonly id?: string | null;
+  /** Where the fields of the entry are. */
+  readonly fields?: EntryRule['fields'];
+  readonly longest?: number;
+}
+
 /** `items` is what all entries fit. Null when `item` is not one of them. */
 function firstValue(
   places: readonly Place[],
   item: Element,
   items: string | null,
-  longest = LONGEST_VALUE,
+  known: Known = {},
 ): string | null {
+  const { longest = LONGEST_VALUE } = known;
   for (const place of places) {
-    const value = valueAt(typeof place === 'string' ? { at: place } : place, item, items, longest);
+    const value = valueAt(typeof place === 'string' ? { at: place } : place, item, items, known);
     if (value) return value.slice(0, longest);
   }
   return null;
@@ -228,9 +239,13 @@ function firstValue(
 
 type Look = Exclude<Place, string>;
 
-function valueAt(place: Look, item: Element, items: string | null, longest: number): string | null {
-  const { from = 'item', around, at } = place;
+const inOneLine = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+function valueAt(place: Look, item: Element, items: string | null, known: Known): string | null {
+  const { from = 'item', around, at, says } = place;
+  const { id = null, fields = {}, longest = LONGEST_VALUE } = known;
   if (from === 'address') return taken(location.href, place);
+  if (from === 'id') return taken(id, place);
   let root: Element | Document | null =
     from === 'page' ? document : from === 'next' ? item.nextElementSibling : item;
   if (around) root = item.closest(around);
@@ -238,9 +253,22 @@ function valueAt(place: Look, item: Element, items: string | null, longest: numb
   // An entry can have another one in it, whose values are not its own.
   const isOwn = (element: Element) =>
     root !== item || items === null || element.closest(items) === item;
-  const found = at ? all(root, at).filter(isOwn) : root instanceof Element ? [root] : [];
+  let found = at ? all(root, at).filter(isOwn) : root instanceof Element ? [root] : [];
+  if (says !== undefined) {
+    // Without what that field may need itself, so that this ends.
+    const said = inOneLine(firstValue(fields[says] ?? [], item, items, { id }) ?? '');
+    // Some sites write a name twice, for the eye and for a screen reader. Here, both tell the element.
+    const isSaid = (one: Element) =>
+      [one.textContent ?? '', textOf(one, undefined, LONGEST_VALUE)].some((text) =>
+        inOneLine(text).includes(said),
+      );
+    found = said ? found.filter(isSaid) : [];
+  }
   // Only where a value has to look a certain way, one that does not is passed over.
-  const isChoosy = place.starts || place.path || place.parameter || place.base64 !== undefined;
+  const { starts, until, path, parameter, base64, protobuf } = place;
+  const isChoosy = [starts, until, path, parameter, base64, protobuf].some(
+    (one) => one !== undefined,
+  );
   for (const element of isChoosy ? found : found.slice(0, 1)) {
     const value = valueIn(element, place, longest);
     if (value) return value;
@@ -258,32 +286,23 @@ function valueIn(element: Element, place: Look, longest: number): string | null 
 /** The part of a value that is meant. */
 function taken(
   found: string | null,
-  { starts, path, parameter, base64, snowflake, zone }: Look,
+  { starts, until, path, parameter, base64, protobuf, snowflake, zone, prepend = '' }: Look,
 ): string | null {
   let value = found;
   if (value && starts) value = value.startsWith(starts) ? value.slice(starts.length) : null;
+  if (value && until) value = value.includes(until) ? (value.split(until, 1)[0] ?? null) : null;
   if (value && (path || parameter)) {
     const url = absolute(value);
     if (!url) return null;
     const { pathname, searchParams } = new URL(url);
     value = path ? takeFrom(path, pathname) : searchParams.get(parameter ?? '');
   }
-  if (value && base64 !== undefined) value = unpacked(value, base64);
-  if (value && snowflake) return timeIn(value, snowflake);
+  if (value && base64 !== undefined) value = textIn(value, base64);
+  if (value && protobuf) value = numberIn(value, protobuf);
+  if (value && snowflake !== undefined) return timeIn(value, snowflake);
   // It ends with the minutes or seconds.
-  return value && zone && /\d:\d{2}(?:\.\d+)?$/.test(value) ? `${value}${zone}` : value;
-}
-
-/** What was packed as base64 behind a few letters. Null when it was not. */
-function unpacked(value: string, start: string): string | null {
-  if (!value.startsWith(start)) return null;
-  try {
-    const packed = value.slice(start.length).replace(/-/g, '+').replace(/_/g, '/');
-    const bytes = Uint8Array.from(atob(packed), (one) => one.charCodeAt(0));
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
+  if (value && zone && /\d:\d{2}(?:\.\d+)?$/.test(value)) value += zone;
+  return value && prepend + value;
 }
 
 const absolute = (url: string): string | null =>

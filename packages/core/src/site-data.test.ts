@@ -44,7 +44,7 @@ describe('what a person can do with posts', () => {
 
   it('is known by the host of a page, with what is missing', () => {
     const sites = readSiteData([file({ reply })]);
-    const actions = { reply, post: null, longest: null };
+    const actions = { reply, post: null, longest: null, like: null, customs: null };
     expect(actionsFor(sites, 'https://lamps.example:8080/home')).toEqual(actions);
     expect(actionsFor(sites, 'https://other.example/')).toBeNull();
     expect(actionsFor(readSiteData([JOBS]), 'https://lamps.example:8080/')).toBeNull();
@@ -52,6 +52,21 @@ describe('what a person can do with posts', () => {
     const odd = readSiteData([file({ reply: 'javascript:alert(1)' })]);
     expect(actionsFor(odd, 'https://lamps.example:8080/')).toBeNull();
     expect(entryRuleFor(odd, 'https://lamps.example:8080/')).not.toBeNull();
+  });
+
+  it('can say what a like is called there, and what is special about the site', () => {
+    const customs = 'Nobody sees who gave an upvote.';
+    const read = (like: object) =>
+      actionsFor(readSiteData([file({ like, customs })]), 'https://lamps.example:8080/');
+    const upvote = { name: 'Upvote', done: 'Upvoted' };
+    expect(siteFileProblems(file({ like: { ...upvote, icon: 'arrow' }, customs }))).toEqual([]);
+    expect(read({ ...upvote, icon: 'arrow' })).toMatchObject({
+      ...{ customs, like: { ...upvote, icon: 'arrow' } },
+    });
+    expect(read(upvote)?.like?.icon).toBe('like');
+    for (const wrong of ['', '<b>Up</b>', 'Up\nvote', 'Upvote this post for me']) {
+      expect(read({ ...upvote, name: wrong })).toBeNull();
+    }
   });
 
   it('has an address with the draft in it, whatever that says', () => {
@@ -188,11 +203,36 @@ describe('the data of sites', () => {
     expect(ruleOf({})).toMatchObject({ marks: {}, pictures: null });
     const both = { marks: { liked: '.liked' }, pictures: 'img.photo' };
     expect(siteFileProblems(file(both))).toEqual([]);
-    expect(ruleOf(both)).toMatchObject(both);
+    expect(ruleOf(both)).toMatchObject({ marks: { liked: ['.liked'] }, pictures: 'img.photo' });
+    const several = [{ shadow: 'button.on' }, '.liked'];
+    expect(siteFileProblems(file({ marks: { liked: several } }))).toEqual([]);
+    expect(ruleOf({ marks: { liked: several } })?.marks).toEqual({ liked: several });
     // From a newer Gloren, or a mistake.
     const newer = { marks: { liked: '.liked', saved: '.saved' } };
-    expect(ruleOf(newer)?.marks).toEqual({ liked: '.liked' });
+    expect(ruleOf(newer)?.marks).toEqual({ liked: ['.liked'] });
     expect(siteFileProblems(file(newer)).join('\n')).toContain('unknown mark "saved"');
+  });
+
+  it('can take a value from the id, and an element by what another field says', () => {
+    const [find] = JOBS.entries.finds;
+    const said = (more: object, fields: object) =>
+      siteFileProblems({
+        ...JOBS,
+        entries: { ...JOBS.entries, finds: [{ ...find, kind: 'post', ...more, fields }] },
+      }).join('\n');
+    const id = { attribute: 'id', until: '-', protobuf: '2.1', prepend: 'post:' };
+    const url = { from: 'id', prepend: 'https://lamps.example/' };
+    const at = { from: 'id', starts: 'post:', snowflake: 0 };
+    const author = { at: 'a', says: 'name', attribute: 'href', path: '/in/:name' };
+    expect(said({ id }, { url, at, author, name: '.name' })).toBe('');
+    expect(said({ id: url }, {})).toContain('the id cannot depend on the id');
+    expect(said({ id: author }, { name: '.name' })).toContain('the id cannot depend on the id');
+    // One that is not there, and one that would go round in circles.
+    expect(said({ id }, { author })).toContain('"says" needs a field "name"');
+    expect(said({ id }, { name: { at: 'b', says: 'name' } })).toContain('"says" needs a field');
+    for (const wrong of ['', '0.1', '1.', 'a', '1.2.3.4.5.6']) {
+      expect(said({ id: { ...id, protobuf: wrong } }, {})).toContain('entries.finds.0.id');
+    }
   });
 
   it('can say what else is on a page beside its list', () => {
@@ -254,6 +294,9 @@ describe('the data of sites', () => {
     // By what the site is kept under, which does not have to be one of its hosts.
     expect(profileOf(sites, JOBS.site, 'mara')).toBe('https://jobs.lamps.example/user?id=mara');
     expect(profileOf(sites, JOBS.site, "a b&c=$'")).toMatch(/\?id=a%20b%26c%3D%24'$/);
+    expect(entryRuleFor(sites, 'https://jobs.lamps.example/')?.byName).toBe(false);
+    const named = readSiteData([file({ fields }, { page, byName: true })]);
+    expect(entryRuleFor(named, 'https://jobs.lamps.example/')?.byName).toBe(true);
     expect(profileOf(sites, 'other.example', 'mara')).toBeNull();
     expect(profileOf(readSiteData([JOBS]), JOBS.site, 'mara')).toBeNull();
 

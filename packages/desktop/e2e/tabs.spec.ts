@@ -79,7 +79,8 @@ test('tabs have their icons at the next start, before their pages load', async (
   await button('Pin this page').click();
   // The page changes its address by itself, and stays the same page.
   await (await gloren.page(`${site.url}/feed`)).click('button');
-  await expect(iconOf('Mara')).toHaveAttribute('src', PNG);
+  await expect.poll(async () => (await stateOf('Mara'))?.icon ?? '').toMatch(PNG);
+  await expect(iconOf('Feed')).toHaveAttribute('src', PNG);
   // The one in front loads at the start.
   await open('/next', 'Next');
 
